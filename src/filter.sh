@@ -120,7 +120,7 @@ stow_sh::match_stowignore() {
 
 # Build a set of git-ignored paths using a single batched call.
 #
-# Pipes all paths through `git check-ignore -n --verbose --stdin` and
+# Pipes all paths through `git check-ignore -z -n --verbose --stdin` and
 # parses the output to determine which paths are ignored. Negation
 # patterns (lines starting with !) are handled correctly.
 #
@@ -161,40 +161,32 @@ stow_sh::__build_git_ignored_set() {
     [[ ${#check_paths[@]} -eq 0 ]] && return 0
 
     # Single batched call: -n shows non-matching lines too so we can
-    # distinguish ignored / negated / clean in one pass.
-    # Output format: <source>:<linenum>:<pattern>\t<pathname>
-    #   ignored:  ".gitignore:1:lazy-lock.json\tpath"
-    #   negated:  ".gitignore:5:!pattern\tpath"  (pattern starts with !)
-    #   clean:    "::\tpath"
-    local output
-    output=$(printf '%s\n' "${check_paths[@]}" \
-        | git -C "$pkg_dir" check-ignore -n --verbose --stdin 2> /dev/null) || true
-
-    local line rule tab_part
-    while IFS= read -r line; do
-        [[ -z "$line" ]] && continue
-        # Split on tab: left side is source:linenum:pattern, right side is pathname
-        rule="${line%%	*}"
-        tab_part="${line#*	}"
-
-        if [[ "$rule" == "::" ]]; then
-            # Not ignored — skip
-            continue
-        fi
-
-        # Extract the pattern (after second colon)
-        local pattern="${rule#*:}"    # "linenum:pattern"
-        pattern="${pattern#*:}"       # "pattern"
+    # distinguish ignored / negated / clean in one pass. -z carries each path
+    # verbatim in both directions; without it git C-quotes a path that holds
+    # non-ASCII bytes or quotes, and the set key would not match the path.
+    # Each record is four NUL-terminated fields:
+    #   <source> <linenum> <pattern> <pathname>
+    #   ignored:  ".gitignore" "1" "lazy-lock.json" "path"
+    #   negated:  ".gitignore" "5" "!pattern"       "path"
+    #   clean:    ""           ""  ""               "path"
+    local source_file linenum pattern path
+    while IFS= read -r -d '' source_file \
+        && IFS= read -r -d '' linenum \
+        && IFS= read -r -d '' pattern \
+        && IFS= read -r -d '' path; do
+        # Not ignored — skip
+        [[ -z "$source_file" ]] && continue
 
         if [[ "$pattern" == !* ]]; then
             # Negation pattern — explicitly re-included
-            stow_sh::log debug 3 "Git re-included (negation): '$tab_part'"
+            stow_sh::log debug 3 "Git re-included (negation): '$path'"
         else
             # Matched an ignore rule
-            _ignored["$tab_part"]=1
-            stow_sh::log debug 3 "Git ignored: '$tab_part'"
+            _ignored["$path"]=1
+            stow_sh::log debug 3 "Git ignored: '$path' ($source_file:$linenum)"
         fi
-    done <<< "$output"
+    done < <(printf '%s\0' "${check_paths[@]}" \
+        | git -C "$pkg_dir" check-ignore -z -n --verbose --stdin 2> /dev/null)
 }
 
 # Check if a path matches any user-supplied regex ignore pattern (-i).

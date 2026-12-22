@@ -149,6 +149,20 @@ git_filter() {
   [ "$output" = "notfound/unknown.txt" ]
 }
 
+@test "stow_sh::filter_candidates matches paths that git C-quotes" {
+  repo=$(mktemp -d)
+  git -C "$repo" init -q
+  printf '%s\n' '*.log' '!keep é.log' > "$repo/.gitignore"
+  touch "$repo/é.log" "$repo/a \"b\".log" "$repo/keep é.log" "$repo/ä \"c\".conf"
+
+  _stow_sh_git_mode=true
+  input=$'é.log\na "b".log\nkeep é.log\nä "c".conf'
+  run stow_sh::filter_candidates "$repo" <<< "$input"
+  rm -rf "$repo"
+  [ "$status" -eq 0 ]
+  [ "$output" = $'keep é.log\nä "c".conf' ]
+}
+
 @test "stow_sh::filter_candidates keeps paths when check-ignore fails" {
   # Outside a work tree git exits with an error.
   _stow_sh_git_mode=true
