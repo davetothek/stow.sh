@@ -447,7 +447,8 @@ stow_sh::unstow_package() {
 #     the tracked-file guard, --no-evict, dry-run).
 #   * A real directory — descend: a deeper fold point can hide below it.
 #   * Anything else — prune. A foreign symlink is not stow's, and below a
-#     path that does not exist at the target, nothing is stowed.
+#     path that does not exist at the target, nothing is stowed. A path in the
+#     stow source directory is package content, not a target.
 #
 # The walk descends only where the target mirrors the package with real
 # directories, so the cost is a few lstat calls per run.
@@ -476,6 +477,7 @@ stow_sh::__sweep_stale_folds() {
         # The plan covers this path — prune, whatever its current form.
         [[ -n "${_stow_sh_planned_links[$link_path]+set}" ]] && continue
         stow_sh::__is_vacated "$link_path" "$target_dir" && continue
+        stow_sh::__is_in_source "$link_path" "$target_dir" && continue
 
         if [[ -L "$link_path" ]]; then
             local _sweep_target
@@ -864,6 +866,18 @@ stow_sh::__is_in_source() {
     return 1
 }
 
+# Refuse a link path in the stow source directory or in a package. A link there
+# would replace package content or point to itself, so neither --force nor
+# --adopt resolves the conflict.
+#
+# Usage: stow_sh::__check_outside_source canonical_link_path pkg_dir target_dir
+# Returns: 0 if the link path lies outside, 1 on a conflict
+stow_sh::__check_outside_source() {
+    stow_sh::__is_within "$1" "$2" || stow_sh::__is_in_source "$1" "$3" || return 0
+    stow_sh::log error "Conflict: '$1' lies in the stow source directory or in a package, so no link can be created there"
+    return 1
+}
+
 # Look for symlinks among the ancestor directories of a link path.
 #
 # A symlink into the package is a fold point from an earlier run. The plan of
@@ -1122,6 +1136,7 @@ stow_sh::__create_link() {
         claim_path="$_stow_sh_ancestor_canonical"
         stow_sh::__check_claims "$source_path" "$claim_path" "$target_dir" || return 1
     fi
+    stow_sh::__check_outside_source "$claim_path" "$pkg_dir" "$target_dir" || return 1
 
     # A directory that meets a real directory gets a link for each child. A
     # child directory that does not exist at the target becomes a directory

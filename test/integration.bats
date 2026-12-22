@@ -2459,3 +2459,90 @@ _fold_app() {
     [ -L "$TARGET_DIR/app" ]
     [ "$(cat "$SOURCE_DIR/pkg/app/local")" = "state" ]
 }
+
+# ============================================================
+# Link paths in the source directory
+# ============================================================
+
+# Print each path below the test directory with its type, link content, and
+# file content.
+_snapshot() {
+    (cd "$TEST_DIR" && find . -path '*/.git' -prune -o -printf '%p %y %l\n' | sort \
+        && find . -path '*/.git' -prune -o -type f -exec md5sum {} + | sort)
+}
+
+@test "integration: no option creates a link in the source directory" {
+    mkdir -p "$SOURCE_DIR/a"
+    echo "content" > "$SOURCE_DIR/a/f"
+    local before opt
+    before="$(_snapshot)"
+
+    for opt in --force --adopt --no-folding; do
+        run "$STOW_SH" -G --no-xdg "$opt" -d "$SOURCE_DIR" -t "$SOURCE_DIR" .
+        [ "$status" -ne 0 ]
+        run "$STOW_SH" -G --no-xdg "$opt" -d "$SOURCE_DIR" -t "$SOURCE_DIR/a" -S a
+        [ "$status" -ne 0 ]
+        run "$STOW_SH" -G --no-xdg "$opt" -d "$SOURCE_DIR" -t "$SOURCE_DIR" -S a
+        [ "$status" -ne 0 ]
+        [ "$(_snapshot)" = "$before" ]
+    done
+}
+
+@test "integration: a package path that leads into the source directory is a conflict" {
+    local src="$TARGET_DIR/dots" before opt
+    mkdir -p "$src/a/dots/b" "$src/b"
+    echo "a" > "$src/a/dots/b/f"
+    echo "a" > "$src/a/top"
+
+    # The path is free first, and holds a file of package b then.
+    local round
+    for round in free taken; do
+        [[ "$round" == taken ]] && echo "b" > "$src/b/f"
+        before="$(_snapshot)"
+        for opt in --force --adopt --no-folding; do
+            run "$STOW_SH" -G --no-xdg "$opt" -d "$src" -t "$TARGET_DIR" -S a
+            [ "$status" -eq 1 ]
+            [[ "$output" == *"lies in the stow source directory or in a package"* ]]
+            [[ "$output" == *"no changes made"* ]]
+            [ "$(_snapshot)" = "$before" ]
+        done
+    done
+}
+
+@test "integration: a foreign symlink does not lead a link into the source directory" {
+    local src="$TARGET_DIR/dots" before
+    mkdir -p "$src/a/up/dots/b" "$src/b"
+    echo "a" > "$src/a/up/dots/b/f"
+    echo "b" > "$src/b/f"
+    ln -s . "$TARGET_DIR/up"
+    before="$(_snapshot)"
+
+    run "$STOW_SH" -G --no-xdg --force --no-folding -d "$src" -t "$TARGET_DIR" -S a
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"Conflict: '$TARGET_DIR/dots"*"lies in the stow source directory"* ]]
+    [ "$(_snapshot)" = "$before" ]
+}
+
+@test "integration: no link goes into a package outside the source directory" {
+    mkdir -p "$TARGET_DIR/ext/b" "$SOURCE_DIR/a/ext/b"
+    echo "b" > "$TARGET_DIR/ext/b/f"
+    echo "a" > "$SOURCE_DIR/a/ext/b/f"
+    ln -s ../home/ext/b "$SOURCE_DIR/b"
+
+    run "$STOW_SH" -G --no-xdg --force -d "$SOURCE_DIR" -t "$TARGET_DIR" -S a
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"lies in the stow source directory or in a package"* ]]
+    [ "$(cat "$TARGET_DIR/ext/b/f")" = "b" ]
+}
+
+@test "integration: a source directory inside the target works, also beside its path" {
+    local src="$TARGET_DIR/x/dots"
+    mkdir -p "$src/a/x/dots-extra"
+    echo "1" > "$src/a/x/rc"
+    echo "2" > "$src/a/x/dots-extra/f"
+
+    run "$STOW_SH" -G --no-xdg -d "$src" -t "$TARGET_DIR" -S a
+    [ "$status" -eq 0 ]
+    [ "$(readlink "$TARGET_DIR/x/rc")" = "dots/a/x/rc" ]
+    [ "$(cat "$TARGET_DIR/x/dots-extra/f")" = "2" ]
+}
