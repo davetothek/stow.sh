@@ -115,8 +115,9 @@ Filtering:
                             Skip files matching glob pattern(s)
 
   A .stowignore file in a package directory can list glob patterns
-  (one per line) to permanently exclude files. The .stowignore file
-  itself is always excluded. Lines starting with # are comments.
+  (one per line) to permanently exclude files and directories. A leading
+  / anchors a pattern at the package root. The .stowignore file itself is
+  always excluded. Lines starting with # are comments.
 
   Files can be annotated with ## conditions (e.g. file##os.linux).
   Custom conditions can be added as shell scripts in
@@ -134,7 +135,8 @@ Naming:
                             dotfiles live un-hidden in the package.
 
 Conflict handling:
-  -f, --force               Overwrite existing symlinks at the target
+  -f, --force               Overwrite conflicting files and symlinks (never
+                            a real directory)
   --adopt                   Move existing target files into the source
                             package, then create the symlink
   --evict                   Move filtered files out of a stale fold point
@@ -142,7 +144,7 @@ Conflict handling:
   --no-evict                Keep a stale fold point in place and warn
 
 Output:
-  -v, --verbose             Show more detail (repeat for more: -vvv)
+  -v                        Show more detail (repeat for more: -vvv)
       --verbose=N           Set verbosity to level N directly
       --color=WHEN          Color output: auto, always, never (default: auto)
   -n, --no, --dry-run       Show what would be done without making changes

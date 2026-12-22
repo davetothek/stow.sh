@@ -1516,7 +1516,7 @@ EOF
 }
 
 # ============================================================
-# -D/-R without packages auto-discovers subdirs (regression)
+# -D/-R without packages auto-discovers subdirs
 # ============================================================
 
 @test "integration: -D without packages auto-discovers and unstows all subdirs" {
@@ -1545,7 +1545,7 @@ EOF
     [ -L "$TARGET_DIR/.vimrc" ]
     [ -L "$TARGET_DIR/.bashrc" ]
 
-    # Unstow with -Dv — used to default to self-unstow (.) and miss everything
+    # Unstow with -Dv and no package name discovers the packages
     "$STOW_SH" -G -d "$SOURCE_DIR" -t "$TARGET_DIR" -Dv
     [ ! -e "$TARGET_DIR/.vimrc" ]
     [ ! -e "$TARGET_DIR/.bashrc" ]
@@ -1701,8 +1701,8 @@ EOF
 }
 
 @test "integration: --dotfiles never folds a dir containing a dot- file" {
-    # Regression: folding a dir with a dot- entry would expose the raw
-    # 'dot-yamlfmt' name instead of translating it to '.yamlfmt'.
+    # A fold of a dir with a dot- entry exposes the raw 'dot-yamlfmt' name.
+    # The link name must be '.yamlfmt'.
     local pkg="$SOURCE_DIR/pkg"
     mkdir -p "$pkg/dot-config/yamlfmt"
     echo "y" > "$pkg/dot-config/yamlfmt/dot-yamlfmt"

@@ -622,8 +622,8 @@ stow_sh::__clear_symlink() {
 # that --force cannot resolve then fails the pre-flight, and the whole run
 # aborts with zero changes.
 #
-# Both directories are canonicalized here: target_dir can hold a symlink
-# component when no -t is given and the shell is in a symlinked directory.
+# Both directories are canonicalized here, so a symlinked ancestor of link_path
+# cannot lead the deletion outside the target.
 #
 # Usage: stow_sh::__check_force link_path target_dir
 # Returns: 0 if the deletion is safe, 1 otherwise
