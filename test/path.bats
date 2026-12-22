@@ -161,3 +161,11 @@ assert_rel() {
     run stow_sh::__is_within "" ""
     [ "$status" -eq 1 ]
 }
+
+@test "__has_ancestor_in stops at the stop directory and names the match" {
+    declare -A dirs=([/t]=1 [/t/u/a]=1)
+    stow_sh::__has_ancestor_in "/t/u/a/b/c" dirs "/t/u"
+    [ "$_stow_sh_parent" = "/t/u/a" ]
+    run stow_sh::__has_ancestor_in "/t/u/x/y" dirs "/t/u"
+    [ "$status" -eq 1 ]
+}

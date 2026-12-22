@@ -2221,3 +2221,17 @@ assert_aborts_unchanged() {
     [ "$status" -eq 0 ]
     [ "$(cat "$TARGET_DIR/cfg/rc")" = "a" ]
 }
+
+@test "integration: a dry-run unstow does not run a command in a directory name" {
+    local name='d$(touch pwned)'
+    mkdir -p "$SOURCE_DIR/pkg/$name"
+    echo "a" > "$SOURCE_DIR/pkg/$name/a"
+    echo "b" > "$SOURCE_DIR/pkg/$name/b"
+    cd "$TEST_DIR"
+    "$STOW_SH" -G --no-xdg --no-folding -d "$SOURCE_DIR" -t "$TARGET_DIR" -S pkg
+
+    run "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -D pkg
+    [ "$status" -eq 0 ]
+    [ ! -e "$TEST_DIR/pwned" ]
+    [ -z "$(ls -A "$TARGET_DIR")" ]
+}

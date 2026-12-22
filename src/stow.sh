@@ -64,6 +64,11 @@ declare -gA _stow_sh_claimed_under=()
 # operations of the pass must not see them. Always empty in a real pass.
 declare -gA _stow_sh_vacated=()
 
+# Number of entries that stay in a directory of the vacated paths. The disk
+# does not change in a dry-run pass, so one listing for each directory is
+# enough, and each deletion then lowers the number.
+declare -gA _stow_sh_vacate_left=()
+
 # Start a pass over all packages: forget the claims and the deletions of the
 # pass before it.
 #
@@ -72,16 +77,17 @@ stow_sh::begin_pass() {
     _stow_sh_claims=()
     _stow_sh_claimed_under=()
     _stow_sh_vacated=()
+    _stow_sh_vacate_left=()
 }
 
 # Check if a path, or an ancestor of it, is one that this dry-run pass would
 # delete. What the disk shows at the path is then void.
 #
-# Usage: stow_sh::__is_vacated path
+# Usage: stow_sh::__is_vacated path target_dir
 # Returns: 0 if the path would be gone, 1 otherwise
 stow_sh::__is_vacated() {
     [[ ${#_stow_sh_vacated[@]} -gt 0 ]] || return 1
-    [[ -n "${_stow_sh_vacated[$1]+set}" ]] || stow_sh::__has_ancestor_in "$1" _stow_sh_vacated
+    [[ -n "${_stow_sh_vacated[$1]+set}" ]] || stow_sh::__has_ancestor_in "$1" _stow_sh_vacated "$2"
 }
 
 # Record that a dry-run pass would delete a link, and each parent directory
@@ -90,23 +96,35 @@ stow_sh::__is_vacated() {
 #
 # Usage: stow_sh::__vacate link_path target_dir
 stow_sh::__vacate() {
+    local path="$1"
     local target_dir="$2"
-    _stow_sh_vacated["$1"]=1
 
-    local dir entry
-    stow_sh::__parent_of "$1"
-    # shellcheck disable=SC2154  # set by __parent_of (path.sh)
-    dir="$_stow_sh_parent"
-    while [[ "$dir" != "$target_dir" && "$dir" != "/" && ! -L "$dir" ]]; do
-        [[ -n "${_stow_sh_claimed_under[$dir]+set}" ]] && return 0
-        stow_sh::__list_dir "$dir"
-        # shellcheck disable=SC2154  # set by __list_dir (path.sh)
-        for entry in "${_stow_sh_entries[@]}"; do
-            [[ -n "${_stow_sh_vacated[$entry]+set}" ]] || return 0
-        done
-        _stow_sh_vacated["$dir"]=1
-        stow_sh::__parent_of "$dir"
+    local dir entry left
+    while [[ -z "${_stow_sh_vacated[$path]+set}" ]]; do
+        _stow_sh_vacated["$path"]=1
+
+        stow_sh::__parent_of "$path"
+        # shellcheck disable=SC2154  # set by __parent_of (path.sh)
         dir="$_stow_sh_parent"
+        [[ "$dir" == "$target_dir" || "$dir" == "/" || -L "$dir" ]] && return 0
+
+        if [[ -n "${_stow_sh_vacate_left[$dir]+set}" ]]; then
+            # Read first: an arithmetic subscript expands twice, and a path
+            # with $(...) runs as a command.
+            left="${_stow_sh_vacate_left[$dir]}"
+            left=$((left - 1))
+        else
+            left=0
+            stow_sh::__list_dir "$dir"
+            # shellcheck disable=SC2154  # set by __list_dir (path.sh)
+            for entry in "${_stow_sh_entries[@]}"; do
+                [[ -n "${_stow_sh_vacated[$entry]+set}" ]] || left=$((left + 1))
+            done
+        fi
+        _stow_sh_vacate_left["$dir"]="$left"
+
+        [[ $left -gt 0 || -n "${_stow_sh_claimed_under[$dir]+set}" ]] && return 0
+        path="$dir"
     done
     return 0
 }
@@ -412,7 +430,7 @@ stow_sh::__sweep_stale_folds() {
 
         # The plan covers this path — prune, whatever its current form.
         [[ -n "${_stow_sh_planned_links[$link_path]+set}" ]] && continue
-        stow_sh::__is_vacated "$link_path" && continue
+        stow_sh::__is_vacated "$link_path" "$target_dir" && continue
 
         if [[ -L "$link_path" ]]; then
             local _sweep_target
@@ -698,7 +716,7 @@ stow_sh::__each_child() {
 # below it. A directory source in the last case is not a conflict, because it
 # auto-unfolds.
 #
-# Usage: stow_sh::__check_claims source_path link_path
+# Usage: stow_sh::__check_claims source_path link_path target_dir
 # Returns: 0 if the link fits the claims, 1 on a conflict
 stow_sh::__check_claims() {
     local source_path="$1"
@@ -713,7 +731,7 @@ stow_sh::__check_claims() {
         stow_sh::log error "Conflict: '$source_path' maps to '$link_path', which holds other links of this run"
         return 1
     fi
-    if stow_sh::__has_ancestor_in "$link_path" _stow_sh_claims; then
+    if stow_sh::__has_ancestor_in "$link_path" _stow_sh_claims "$3"; then
         claimed="${_stow_sh_claims[$_stow_sh_parent]}"
         if ! stow_sh::__is_within "$source_path" "$claimed"; then
             stow_sh::log error "Conflict: '$source_path' maps to '$link_path', below the path '$_stow_sh_parent' of '$claimed'"
@@ -726,11 +744,11 @@ stow_sh::__check_claims() {
 # Check if this pass gave a link path to a package other than pkg_dir: as a
 # link, as a path below a link, or as a directory where the source is a file.
 #
-# Usage: stow_sh::__is_claimed_by_other source_path link_path pkg_dir
+# Usage: stow_sh::__is_claimed_by_other source_path link_path pkg_dir target_dir
 # Returns: 0 if another package holds the path, 1 otherwise
 stow_sh::__is_claimed_by_other() {
     local claimed="${_stow_sh_claims[$2]:-}"
-    if [[ -z "$claimed" ]] && stow_sh::__has_ancestor_in "$2" _stow_sh_claims; then
+    if [[ -z "$claimed" ]] && stow_sh::__has_ancestor_in "$2" _stow_sh_claims "$4"; then
         claimed="${_stow_sh_claims[$_stow_sh_parent]}"
     fi
     if [[ -n "$claimed" ]]; then
@@ -743,13 +761,13 @@ stow_sh::__is_claimed_by_other() {
 # The same check for a link path below a foreign symlink, where the claims hold
 # the canonical path. It forks, so the callers use it only before an error.
 #
-# Usage: stow_sh::__is_alias_claimed_by_other source_path link_path pkg_dir
+# Usage: stow_sh::__is_alias_claimed_by_other source_path link_path pkg_dir target_dir
 stow_sh::__is_alias_claimed_by_other() {
     [[ ${#_stow_sh_claims[@]} -gt 0 ]] || return 1
     local canonical_dir
     stow_sh::__parent_of "$2"
     canonical_dir="$(readlink -f "$_stow_sh_parent")" || return 1
-    stow_sh::__is_claimed_by_other "$1" "${canonical_dir%/}/${2##*/}" "$3"
+    stow_sh::__is_claimed_by_other "$1" "${canonical_dir%/}/${2##*/}" "$3" "$4"
 }
 
 # Look for symlinks among the ancestor directories of a link path.
@@ -799,9 +817,9 @@ stow_sh::__check_ancestors() {
     # Start the walk above the topmost path that is gone. The disk shows
     # nothing valid below it.
     local dir="$link_path" ancestor_target
-    if stow_sh::__is_vacated "$link_path"; then
+    if stow_sh::__is_vacated "$link_path" "$target_dir"; then
         _stow_sh_link_void=true
-        while stow_sh::__has_ancestor_in "$dir" _stow_sh_vacated; do
+        while stow_sh::__has_ancestor_in "$dir" _stow_sh_vacated "$target_dir"; do
             dir="$_stow_sh_parent"
         done
     fi
@@ -994,7 +1012,7 @@ stow_sh::__create_link() {
         return 1
     fi
 
-    stow_sh::__check_claims "$source_path" "$link_path" || return 1
+    stow_sh::__check_claims "$source_path" "$link_path" "$target_dir" || return 1
 
     # The steps below return 0 to go on, 1 on a conflict, and 2 when nothing
     # is left to do for this link.
@@ -1008,7 +1026,7 @@ stow_sh::__create_link() {
     local claim_path="$link_path"
     if [[ "$_stow_sh_ancestor_foreign" == true ]]; then
         claim_path="$_stow_sh_ancestor_canonical"
-        stow_sh::__check_claims "$source_path" "$claim_path" || return 1
+        stow_sh::__check_claims "$source_path" "$claim_path" "$target_dir" || return 1
     fi
 
     # A directory that meets a real directory gets a link for each child. A
@@ -1136,7 +1154,7 @@ stow_sh::__remove_covering_fold() {
         stow_sh::__parent_of "$dir"
         dir="$_stow_sh_parent"
     done
-    stow_sh::__is_alias_claimed_by_other "$source_path" "$link_path" "$pkg_dir" && return 0
+    stow_sh::__is_alias_claimed_by_other "$source_path" "$link_path" "$pkg_dir" "$target_dir" && return 0
     stow_sh::log error "Cannot unstow: '$link_path' is not a symlink"
     return 1
 }
@@ -1158,13 +1176,13 @@ stow_sh::__remove_link() {
     local target_dir="$4"
 
     # A link that this run made for another package is not a link to unstow.
-    if stow_sh::__is_claimed_by_other "$expected_source" "$link_path" "$pkg_dir"; then
+    if stow_sh::__is_claimed_by_other "$expected_source" "$link_path" "$pkg_dir" "$target_dir"; then
         stow_sh::log debug 1 "Already unstowed: '$link_path' belongs to another package in this run"
         return 0
     fi
 
     # A claimed path holds a link again after its deletion.
-    if [[ -z "${_stow_sh_claims[$link_path]+set}" ]] && stow_sh::__is_vacated "$link_path"; then
+    if [[ -z "${_stow_sh_claims[$link_path]+set}" ]] && stow_sh::__is_vacated "$link_path" "$target_dir"; then
         stow_sh::log debug 1 "Already unstowed (does not exist): '$link_path'"
         return 0
     fi
@@ -1198,7 +1216,7 @@ stow_sh::__remove_link() {
         canonical_source="$(readlink -f "$expected_source")"
         if [[ "$actual_target" != "$canonical_source" ]] &&
             ! stow_sh::__is_own_link "$actual_target" "$link_path" "$pkg_dir" "$target_dir"; then
-            stow_sh::__is_alias_claimed_by_other "$expected_source" "$link_path" "$pkg_dir" && return 0
+            stow_sh::__is_alias_claimed_by_other "$expected_source" "$link_path" "$pkg_dir" "$target_dir" && return 0
             stow_sh::log error "Cannot unstow: '$link_path' points to '$actual_target', not '$canonical_source'"
             return 1
         fi
