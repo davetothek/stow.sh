@@ -14,7 +14,8 @@
 # Unstow: for each target, verify the symlink points into the package,
 # remove it, and clean up empty parent directories.
 #
-# Depends on: log.sh, args.sh (is_dry_run, is_force, is_adopt, is_evict),
+# Depends on: log.sh, args.sh (is_dry_run, is_force, is_adopt, is_evict, and
+#             the source directory _stow_sh_source),
 #             path.sh (parent, relative paths, ancestor walks, listings),
 #             conditions.sh (check_conditions, sanitize_path, has_annotation),
 #             dotfiles.sh (dotfiles_translate)
@@ -25,7 +26,7 @@
 declare -gA _stow_sh_readlink_cache=()
 
 # Link paths this run plans to create, and their ancestor directories.
-# stow_package builds both sets again for each package. __create_link reads
+# __plan_and_sweep builds both sets again for each package. __create_link reads
 # them to tell a planned fold point from a stale one. __unfold_stale_walk
 # reads them to tell package content from application state.
 declare -gA _stow_sh_planned_links=()
@@ -51,6 +52,83 @@ declare -g _stow_sh_fold_kept=false
 # main.sh then drops the cached resolution of that package.
 declare -g _stow_sh_pkg_mutated=false
 
+# Links that the current pass claims: link path → source. A pre-flight pass
+# creates nothing, so only this record shows that two targets, of one package
+# or of two, map to one link path. The second set holds the ancestor
+# directories of the claimed links. They are real directories after the pass.
+declare -gA _stow_sh_claims=()
+declare -gA _stow_sh_claimed_under=()
+
+# Paths that a dry-run pass would delete: links, and directories that the
+# parent cleanup would find empty. They are still on disk, and the later
+# operations of the pass must not see them. Always empty in a real pass.
+declare -gA _stow_sh_vacated=()
+
+# Number of entries that stay in a directory of the vacated paths. The disk
+# does not change in a dry-run pass, so one listing for each directory is
+# enough, and each deletion then lowers the number.
+declare -gA _stow_sh_vacate_left=()
+
+# Start a pass over all packages: forget the claims and the deletions of the
+# pass before it.
+#
+# Usage: stow_sh::begin_pass
+stow_sh::begin_pass() {
+    _stow_sh_claims=()
+    _stow_sh_claimed_under=()
+    _stow_sh_vacated=()
+    _stow_sh_vacate_left=()
+}
+
+# Check if a path, or an ancestor of it, is one that this dry-run pass would
+# delete. What the disk shows at the path is then void.
+#
+# Usage: stow_sh::__is_vacated path target_dir
+# Returns: 0 if the path would be gone, 1 otherwise
+stow_sh::__is_vacated() {
+    [[ ${#_stow_sh_vacated[@]} -gt 0 ]] || return 1
+    [[ -n "${_stow_sh_vacated[$1]+set}" ]] || stow_sh::__has_ancestor_in "$1" _stow_sh_vacated "$2"
+}
+
+# Record that a dry-run pass would delete a link, and each parent directory
+# that only holds deleted entries then. This mirrors the parent cleanup of
+# __remove_link.
+#
+# Usage: stow_sh::__vacate link_path target_dir
+stow_sh::__vacate() {
+    local path="$1"
+    local target_dir="$2"
+
+    local dir entry left
+    while [[ -z "${_stow_sh_vacated[$path]+set}" ]]; do
+        _stow_sh_vacated["$path"]=1
+
+        stow_sh::__parent_of "$path"
+        # shellcheck disable=SC2154  # set by __parent_of (path.sh)
+        dir="$_stow_sh_parent"
+        [[ "$dir" == "$target_dir" || "$dir" == "/" || -L "$dir" ]] && return 0
+
+        if [[ -n "${_stow_sh_vacate_left[$dir]+set}" ]]; then
+            # Read first: an arithmetic subscript expands twice, and a path
+            # with $(...) runs as a command.
+            left="${_stow_sh_vacate_left[$dir]}"
+            left=$((left - 1))
+        else
+            left=0
+            stow_sh::__list_dir "$dir"
+            # shellcheck disable=SC2154  # set by __list_dir (path.sh)
+            for entry in "${_stow_sh_entries[@]}"; do
+                [[ -n "${_stow_sh_vacated[$entry]+set}" ]] || left=$((left + 1))
+            done
+        fi
+        _stow_sh_vacate_left["$dir"]="$left"
+
+        [[ $left -gt 0 || -n "${_stow_sh_claimed_under[$dir]+set}" ]] && return 0
+        path="$dir"
+    done
+    return 0
+}
+
 # Read a symlink's content (raw, not canonicalized) through the cache.
 # Sets _stow_sh_readlink.
 #
@@ -75,26 +153,56 @@ stow_sh::__log_already_stowed() {
     stow_sh::log debug 1 "Already stowed: $1"
 }
 
-# Announce one operation, and decide whether the caller performs it. This is
-# the single place that branches on dry-run for a reported operation.
+# Run one operation and report it. This is the single place that branches on
+# dry-run for a reported operation.
 #
-# A dry-run logs and reports the operation with a "WOULD" prefix. A real run
-# logs and reports what the caller then does.
+# A dry-run logs and reports the operation with a "WOULD" prefix, and does not
+# run the command. A real run reports the operation only after the command
+# succeeds. A command that fails gives an error, because the callers run under
+# "||", where set -e has no effect.
 #
-# Usage: stow_sh::__begin_op dry_log dry_report log symbol report || <skip>
+# Usage: stow_sh::__run_op dry_log dry_report log symbol report command [args ...]
 #   dry_log, dry_report — dry-run texts, without the "WOULD " prefix
 #   log — debug text of a real run
 #   symbol, report — report line of a real run
-# Returns: 0 if the caller must perform the operation, 1 on a dry-run
-stow_sh::__begin_op() {
+#   command, args — the command that performs the operation
+# Returns: 0 if the command succeeded, 1 if it failed, 2 on a dry-run
+stow_sh::__run_op() {
+    local dry_log="$1" dry_report="$2" log_text="$3" symbol="$4" report_text="$5"
+    shift 5
+
     if stow_sh::is_dry_run; then
-        stow_sh::log debug 1 "WOULD $1"
-        stow_sh::report "?" "WOULD $2"
+        stow_sh::log debug 1 "WOULD $dry_log"
+        stow_sh::report "?" "WOULD $dry_report"
+        return 2
+    fi
+    stow_sh::log debug 1 "$log_text"
+    if ! "$@"; then
+        stow_sh::log error "Operation failed: $log_text"
         return 1
     fi
-    stow_sh::log debug 1 "$3"
-    stow_sh::report "$4" "$5"
+    stow_sh::report "$symbol" "$report_text"
     return 0
+}
+
+# Delete a symlink and drop its cached content.
+#
+# Usage: stow_sh::__delete_link link_path
+# Returns: 0 on success, 1 if the deletion failed
+stow_sh::__delete_link() {
+    local link_path="$1"
+    rm "$link_path" || return 1
+    # Single quotes: unset expands the subscript itself. In double quotes it
+    # expands twice, and a path with $(...) runs as a command.
+    unset '_stow_sh_readlink_cache[$link_path]'
+}
+
+# Replace a directory symlink with an empty real directory.
+#
+# Usage: stow_sh::__link_to_dir link_path
+# Returns: 0 on success, 1 if a command failed
+stow_sh::__link_to_dir() {
+    stow_sh::__delete_link "$1" && mkdir "$1"
 }
 
 # Compute the link path (relative to the target dir) for a resolved target.
@@ -130,9 +238,51 @@ stow_sh::stow_package() {
     local pkg_dir="$1"
     local target_dir="$2"
     shift 2
-    local -a resolved_targets=("$@")
 
-    stow_sh::log debug 1 "Stowing ${#resolved_targets[@]} targets from '$pkg_dir' into '$target_dir'"
+    local had_error=false
+    stow_sh::__plan_and_sweep "$pkg_dir" "$target_dir" "$@" || had_error=true
+    stow_sh::__link_targets "$pkg_dir" "$target_dir" "$@" || had_error=true
+
+    [[ "$had_error" == true ]] && return 1
+    return 0
+}
+
+# Restow a package: unstow it, then stow it again.
+#
+# The sweep for stale fold points runs before the unstow. The unstow deletes a
+# fold point without a look at the files that it serves, so an application's
+# file would stay in the package and vanish from the target.
+#
+# Usage: stow_sh::restow_package pkg_dir target_dir unstow_name stow_name
+#   unstow_name, stow_name — names of the arrays with the resolved targets
+# Returns: 0 on success, 1 if any target had an error
+stow_sh::restow_package() {
+    local pkg_dir="$1"
+    local target_dir="$2"
+    local -n _restow_unstow="$3"
+    local -n _restow_stow="$4"
+
+    local had_error=false
+    if ! stow_sh::__plan_and_sweep "$pkg_dir" "$target_dir" "${_restow_stow[@]}"; then
+        # A dry-run goes on, so that it shows each conflict.
+        stow_sh::is_dry_run || return 1
+        had_error=true
+    fi
+    stow_sh::unstow_package "$pkg_dir" "$target_dir" "${_restow_unstow[@]}" || had_error=true
+    stow_sh::__link_targets "$pkg_dir" "$target_dir" "${_restow_stow[@]}" || had_error=true
+
+    [[ "$had_error" == true ]] && return 1
+    return 0
+}
+
+# Record the plan for a package, then take apart its stale fold points.
+#
+# Usage: stow_sh::__plan_and_sweep pkg_dir target_dir target1 target2 ...
+# Returns: 0 on success, 1 if a stale fold point could not come apart
+stow_sh::__plan_and_sweep() {
+    local pkg_dir="$1"
+    local target_dir="$2"
+    shift 2
 
     # Record the plan before the run creates a link. The run then checks each
     # target against the full plan, not against the targets seen so far. The
@@ -143,10 +293,10 @@ stow_sh::stow_package() {
     _stow_sh_unfolded_folds=()
     _stow_sh_pkg_mutated=false
     local _plan_target _plan_link
-    for _plan_target in "${resolved_targets[@]}"; do
+    for _plan_target in "$@"; do
         [[ -z "$_plan_target" ]] && continue
         stow_sh::__link_rel "$_plan_target"
-        _plan_link="$target_dir/$_stow_sh_link_rel"
+        _plan_link="${target_dir%/}/$_stow_sh_link_rel"
         _stow_sh_planned_links["$_plan_link"]=1
         stow_sh::__mark_ancestors "$_plan_link" _stow_sh_planned_under "$target_dir"
     done
@@ -154,9 +304,22 @@ stow_sh::stow_package() {
     # Sweep for stale fold points before the link loop. The loop's own
     # detection needs a planned link below a fold point, and a fold point
     # whose whole subtree the filter removed has none.
-    local had_error=false
-    stow_sh::__sweep_stale_folds "$pkg_dir" "" "$target_dir" || had_error=true
+    stow_sh::__sweep_stale_folds "$pkg_dir" "" "$target_dir"
+}
 
+# Create the link for each resolved target whose conditions pass.
+#
+# Usage: stow_sh::__link_targets pkg_dir target_dir target1 target2 ...
+# Returns: 0 on success, 1 if any target had a conflict that couldn't be resolved
+stow_sh::__link_targets() {
+    local pkg_dir="$1"
+    local target_dir="$2"
+    shift 2
+    local -a resolved_targets=("$@")
+
+    stow_sh::log debug 1 "Stowing ${#resolved_targets[@]} targets from '$pkg_dir' into '$target_dir'"
+
+    local had_error=false
     local target
     for target in "${resolved_targets[@]}"; do
         [[ -z "$target" ]] && continue
@@ -173,7 +336,7 @@ stow_sh::stow_package() {
         # Compute source (what the symlink points to) and link path
         local source_path="$pkg_dir/$target"
         stow_sh::__link_rel "$target"
-        local link_path="$target_dir/$_stow_sh_link_rel"
+        local link_path="${target_dir%/}/$_stow_sh_link_rel"
 
         stow_sh::__create_link "$source_path" "$link_path" "$pkg_dir" "$target_dir" || had_error=true
     done
@@ -208,10 +371,10 @@ stow_sh::unstow_package() {
 
         # Compute the link path (annotation stripping + dotfiles translation)
         stow_sh::__link_rel "$target"
-        local link_path="$target_dir/$_stow_sh_link_rel"
+        local link_path="${target_dir%/}/$_stow_sh_link_rel"
         local source_path="$pkg_dir/$target"
 
-        stow_sh::__remove_link "$source_path" "$link_path" "$target_dir" || had_error=true
+        stow_sh::__remove_link "$source_path" "$link_path" "$pkg_dir" "$target_dir" || had_error=true
     done
 
     if [[ "$had_error" == true ]]; then
@@ -263,10 +426,11 @@ stow_sh::__sweep_stale_folds() {
         [[ -z "$rel" && "$name" == ".git" ]] && continue
         child_rel="${rel:+$rel/}$name"
         stow_sh::__link_rel "$child_rel"
-        link_path="$target_dir/$_stow_sh_link_rel"
+        link_path="${target_dir%/}/$_stow_sh_link_rel"
 
         # The plan covers this path — prune, whatever its current form.
         [[ -n "${_stow_sh_planned_links[$link_path]+set}" ]] && continue
+        stow_sh::__is_vacated "$link_path" "$target_dir" && continue
 
         if [[ -L "$link_path" ]]; then
             local _sweep_target
@@ -302,7 +466,7 @@ stow_sh::__sweep_stale_folds() {
 # Usage: stow_sh::__unfold_stale fold_link source_dir
 #   fold_link — the directory symlink at the target
 #   source_dir — canonical path it points to, inside the package
-# Returns: 0 on success, 1 if an eviction destination is occupied
+# Returns: 0 on success, 1 if a command failed or an entry could not move
 stow_sh::__unfold_stale() {
     local fold_link="$1"
     local source_dir="$2"
@@ -318,10 +482,15 @@ stow_sh::__unfold_stale() {
         esac
     fi
 
+    # A fold point that serves only planned files comes apart without a move,
+    # so the eviction rules do not apply to it.
+    local needs_evict=false
+    stow_sh::__has_unplanned "$source_dir" "$fold_link" && needs_evict=true
+
     # --no-evict: keep the fold point and tell the user what it hides. The
     # files stay visible at the target through the symlink, so nothing
     # breaks, but they live in the package until the user acts.
-    if ! stow_sh::is_evict; then
+    if [[ "$needs_evict" == true ]] && ! stow_sh::is_evict; then
         _stow_sh_unfolded_folds["$fold_link"]="kept"
         _stow_sh_fold_kept=true
         stow_sh::is_preflight || stow_sh::log warn "Stale fold point kept (--no-evict): '$fold_link' serves filtered files from inside the package. Re-run with --evict to unfold it, or with -n --evict to preview."
@@ -331,11 +500,18 @@ stow_sh::__unfold_stale() {
     # Eviction moves only files that git does not track. A package outside a
     # git work tree gives no way to tell package content from application
     # state, so keep the fold point and warn.
-    if ! git -C "$source_dir" rev-parse --is-inside-work-tree &> /dev/null; then
+    if [[ "$needs_evict" == true ]] && ! git -C "$source_dir" rev-parse --is-inside-work-tree &> /dev/null; then
         _stow_sh_unfolded_folds["$fold_link"]="kept"
         _stow_sh_fold_kept=true
         stow_sh::is_preflight || stow_sh::log warn "Stale fold point kept: '$fold_link' — the package is outside a git work tree, so stow.sh cannot tell package content from application state. Unfold it manually if intended."
         return 0
+    fi
+
+    # Without the list of tracked files, the walk would move repository content.
+    if [[ "$needs_evict" == true ]] && ! git -C "$source_dir" ls-files -z > /dev/null; then
+        stow_sh::log error "Cannot list the tracked files in '$source_dir' — '$fold_link' stays"
+        _stow_sh_unfolded_folds["$fold_link"]="error"
+        return 1
     fi
 
     # Record each tracked file below the fold point, and each parent
@@ -351,18 +527,20 @@ stow_sh::__unfold_stale() {
     done < <(git -C "$source_dir" ls-files -z 2> /dev/null)
 
     local status=0
-    if stow_sh::__begin_op \
+    stow_sh::__run_op \
         "unfold stale fold point: '$fold_link' -> '$source_dir'" \
         "unfold $fold_link (stale fold point)" \
         "Unfolding stale fold point: '$fold_link' -> '$source_dir'" \
-        "+" "unfold $fold_link (stale fold point)"; then
-        rm "$fold_link"
-        # Single quotes: unset expands the subscript itself. In double quotes
-        # it expands twice, and a path with $(...) runs as a command.
-        unset '_stow_sh_readlink_cache[$fold_link]'
-        mkdir "$fold_link"
+        "+" "unfold $fold_link (stale fold point)" \
+        stow_sh::__link_to_dir "$fold_link" || status=$?
+
+    # The walk needs the real directory. A dry-run walks without it.
+    if [[ $status -ne 1 ]]; then
+        status=0
+        stow_sh::__unfold_stale_walk "$source_dir" "$fold_link" "" || status=1
     fi
-    stow_sh::__unfold_stale_walk "$source_dir" "$fold_link" "" || status=1
+
+    _stow_sh_claimed_under["$fold_link"]=1
 
     if [[ $status -ne 0 ]]; then
         _stow_sh_unfolded_folds["$fold_link"]="error"
@@ -370,6 +548,24 @@ stow_sh::__unfold_stale() {
     fi
     _stow_sh_unfolded_folds["$fold_link"]="unfolded"
     return 0
+}
+
+# Check if a fold point serves an entry that the plan does not hold.
+#
+# Usage: stow_sh::__has_unplanned source_dir dest_dir
+#   dest_dir — link path that source_dir maps to
+# Returns: 0 if there is such an entry at any depth, 1 otherwise
+stow_sh::__has_unplanned() {
+    local entry dest
+    stow_sh::__list_dir "$1"
+    for entry in "${_stow_sh_entries[@]}"; do
+        stow_sh::__dotfiles_translate_var "${entry##*/}"
+        dest="$2/$_stow_sh_dtrans"
+        [[ -n "${_stow_sh_planned_links[$dest]+set}" ]] && continue
+        [[ -n "${_stow_sh_planned_under[$dest]+set}" && -d "$entry" && ! -L "$entry" ]] || return 0
+        stow_sh::__has_unplanned "$entry" "$dest" && return 0
+    done
+    return 1
 }
 
 # Walk the source directory of a stale fold point. Move each entry that the
@@ -397,14 +593,15 @@ stow_sh::__unfold_stale() {
 # Usage: stow_sh::__unfold_stale_walk source_dir dest_dir rel_prefix
 #   rel_prefix — path of source_dir relative to the fold point's source,
 #                or "" at the fold point itself. Keys _stow_sh_evict_tracked.
-# Returns: 0 on success, 1 on a tracked entry or an occupied destination
+# Returns: 0 on success, 1 on a tracked entry, an occupied destination, or a
+#          failed command. The walk continues with the next entry.
 stow_sh::__unfold_stale_walk() {
     local source_dir="$1"
     local dest_dir="$2"
     local rel_prefix="$3"
 
     local had_error=false
-    local entry name dest rel
+    local entry name dest rel rc
     stow_sh::__list_dir "$source_dir"
     for entry in "${_stow_sh_entries[@]}"; do
         name="${entry##*/}"
@@ -418,8 +615,10 @@ stow_sh::__unfold_stale_walk() {
             if [[ -d "$entry" && ! -L "$entry" ]]; then
                 if stow_sh::is_dry_run; then
                     stow_sh::log debug 2 "WOULD mkdir '$dest' (unfold)"
-                else
-                    mkdir -p "$dest"
+                elif ! mkdir -p "$dest"; then
+                    stow_sh::log error "Cannot create directory: '$dest'"
+                    had_error=true
+                    continue
                 fi
                 stow_sh::__unfold_stale_walk "$entry" "$dest" "$rel" || had_error=true
             fi
@@ -436,14 +635,17 @@ stow_sh::__unfold_stale_walk() {
                 had_error=true
                 continue
             fi
+            _stow_sh_claims["$dest"]="$entry"
             stow_sh::__relpath "$dest_dir" "$entry"
+            rc=0
             # shellcheck disable=SC2154  # set by __relpath (path.sh)
-            stow_sh::__begin_op \
+            stow_sh::__run_op \
                 "link tracked symlink: '$dest' -> '$entry'" \
                 "link $dest -> $entry" \
                 "Linking tracked symlink: '$dest' -> '$entry'" \
-                "+" "$dest -> $_stow_sh_rel" || continue
-            ln -s "$_stow_sh_rel" "$dest"
+                "+" "$dest -> $_stow_sh_rel" \
+                ln -sT "$_stow_sh_rel" "$dest" || rc=$?
+            [[ $rc -eq 1 ]] && had_error=true
             continue
         fi
 
@@ -461,13 +663,17 @@ stow_sh::__unfold_stale_walk() {
             had_error=true
             continue
         fi
-        stow_sh::__begin_op \
+        _stow_sh_claims["$dest"]="$entry"
+        rc=0
+        stow_sh::__run_op \
             "evict: '$entry' -> '$dest'" \
             "evict $entry -> $dest" \
             "Evicting: '$entry' -> '$dest'" \
-            "+" "evict $entry -> $dest" || continue
-        mv "$entry" "$dest"
-        _stow_sh_pkg_mutated=true
+            "+" "evict $entry -> $dest" \
+            mv -T "$entry" "$dest" || rc=$?
+        [[ $rc -eq 1 ]] && had_error=true
+        # A move that fails halfway can change the package too.
+        [[ $rc -ne 2 ]] && _stow_sh_pkg_mutated=true
     done
 
     [[ "$had_error" == true ]] && return 1
@@ -503,6 +709,67 @@ stow_sh::__each_child() {
     return 0
 }
 
+# Check a link against the claims of this pass.
+#
+# Three cases are conflicts: the link path has another source, the link path
+# lies below a link to another source, and a file claims a path that has links
+# below it. A directory source in the last case is not a conflict, because it
+# auto-unfolds.
+#
+# Usage: stow_sh::__check_claims source_path link_path target_dir
+# Returns: 0 if the link fits the claims, 1 on a conflict
+stow_sh::__check_claims() {
+    local source_path="$1"
+    local link_path="$2"
+
+    local claimed="${_stow_sh_claims[$link_path]:-}"
+    if [[ -n "$claimed" && "$claimed" != "$source_path" ]]; then
+        stow_sh::log error "Conflict: both '$claimed' and '$source_path' map to '$link_path'"
+        return 1
+    fi
+    if [[ -n "${_stow_sh_claimed_under[$link_path]+set}" && ! -d "$source_path" ]]; then
+        stow_sh::log error "Conflict: '$source_path' maps to '$link_path', which holds other links of this run"
+        return 1
+    fi
+    if stow_sh::__has_ancestor_in "$link_path" _stow_sh_claims "$3"; then
+        claimed="${_stow_sh_claims[$_stow_sh_parent]}"
+        if ! stow_sh::__is_within "$source_path" "$claimed"; then
+            stow_sh::log error "Conflict: '$source_path' maps to '$link_path', below the path '$_stow_sh_parent' of '$claimed'"
+            return 1
+        fi
+    fi
+    return 0
+}
+
+# Check if this pass gave a link path to a package other than pkg_dir: as a
+# link, as a path below a link, or as a directory where the source is a file.
+#
+# Usage: stow_sh::__is_claimed_by_other source_path link_path pkg_dir target_dir
+# Returns: 0 if another package holds the path, 1 otherwise
+stow_sh::__is_claimed_by_other() {
+    local claimed="${_stow_sh_claims[$2]:-}"
+    if [[ -z "$claimed" ]] && stow_sh::__has_ancestor_in "$2" _stow_sh_claims "$4"; then
+        claimed="${_stow_sh_claims[$_stow_sh_parent]}"
+    fi
+    if [[ -n "$claimed" ]]; then
+        ! stow_sh::__is_within "$claimed" "$3"
+        return
+    fi
+    [[ -n "${_stow_sh_claimed_under[$2]+set}" && ! -d "$1" ]]
+}
+
+# The same check for a link path below a foreign symlink, where the claims hold
+# the canonical path. It forks, so the callers use it only before an error.
+#
+# Usage: stow_sh::__is_alias_claimed_by_other source_path link_path pkg_dir target_dir
+stow_sh::__is_alias_claimed_by_other() {
+    [[ ${#_stow_sh_claims[@]} -gt 0 ]] || return 1
+    local canonical_dir
+    stow_sh::__parent_of "$2"
+    canonical_dir="$(readlink -f "$_stow_sh_parent")" || return 1
+    stow_sh::__is_claimed_by_other "$1" "${canonical_dir%/}/${2##*/}" "$3" "$4"
+}
+
 # Look for symlinks among the ancestor directories of a link path.
 #
 # A symlink into the package is a fold point from an earlier run. The plan of
@@ -515,8 +782,15 @@ stow_sh::__each_child() {
 #     gitignored file is the usual cause. The fold point must come apart. If
 #     it stays, it serves that file from inside the package.
 #
-# A symlink that points anywhere else (a user's ~/.config → /somewhere, or a
-# fold point of another package) is foreign, and stays.
+# A symlink to another path inside the stow source directory is a fold point of
+# another package. A link below it would land inside that package, so it is a
+# conflict, which --force and --adopt do not resolve.
+#
+# A symlink that points outside the source directory (a user's ~/.config →
+# /somewhere) is foreign. It stays, and the link goes through it.
+#
+# An ancestor that exists and is not a directory is a conflict: a regular file
+# or a dangling symlink cannot hold the link.
 #
 # The walk is bounded at target_dir: link_path is constructed as
 # "$target_dir/...", and any fold point stow created lives below it.
@@ -524,8 +798,13 @@ stow_sh::__each_child() {
 # Usage: stow_sh::__check_ancestors link_path pkg_dir target_dir
 # Sets: _stow_sh_ancestor_foreign — true if an ancestor is a foreign symlink.
 #           Textual and canonical parents of link_path then diverge.
-#       _stow_sh_ancestor_unfolded — true if an ancestor was a stale fold
-#           point. It becomes a real directory, so the two parents agree.
+#       _stow_sh_ancestor_canonical — link_path with its foreign ancestors
+#           resolved. Set only if there is one.
+#       _stow_sh_link_void — true if what the disk shows at link_path is void:
+#           a dry-run pass would delete the path or an ancestor, or an
+#           ancestor is a stale fold point, of this package or of an earlier
+#           one in this pass. The ancestor becomes a real directory, so the
+#           two parents agree.
 # Returns: 0 to go on, 1 on an error, 2 if a fold point already serves link_path
 stow_sh::__check_ancestors() {
     local link_path="$1"
@@ -533,13 +812,25 @@ stow_sh::__check_ancestors() {
     local target_dir="$3"
 
     _stow_sh_ancestor_foreign=false
-    _stow_sh_ancestor_unfolded=false
+    _stow_sh_link_void=false
 
-    local dir ancestor_target
-    stow_sh::__parent_of "$link_path"
+    # Start the walk above the topmost path that is gone. The disk shows
+    # nothing valid below it.
+    local dir="$link_path" ancestor_target
+    if stow_sh::__is_vacated "$link_path" "$target_dir"; then
+        _stow_sh_link_void=true
+        while stow_sh::__has_ancestor_in "$dir" _stow_sh_vacated "$target_dir"; do
+            dir="$_stow_sh_parent"
+        done
+    fi
+    stow_sh::__parent_of "$dir"
     # shellcheck disable=SC2154  # set by __parent_of (path.sh)
     dir="$_stow_sh_parent"
     while [[ "$dir" != "$target_dir" && "$dir" != "/" ]]; do
+        if [[ ! -d "$dir" && ( -e "$dir" || -L "$dir" ) ]]; then
+            stow_sh::log error "Conflict: '$dir' is not a directory, so '$link_path' cannot be created below it"
+            return 1
+        fi
         if [[ -L "$dir" ]]; then
             ancestor_target="$(readlink -f "$dir")"
             if stow_sh::__is_within "$ancestor_target" "$pkg_dir"; then
@@ -553,8 +844,17 @@ stow_sh::__check_ancestors() {
                     stow_sh::__log_already_stowed "'$link_path' (via kept stale fold point at '$dir')"
                     return 2
                 fi
-                _stow_sh_ancestor_unfolded=true
+                _stow_sh_link_void=true
+            elif [[ -n "${_stow_sh_claimed_under[$dir]+set}" ]]; then
+                # A dry-run still sees a fold point that this pass takes apart.
+                _stow_sh_link_void=true
+            elif [[ -n "$_stow_sh_source" ]] && stow_sh::__is_within "$ancestor_target" "$_stow_sh_source"; then
+                stow_sh::log error "Conflict: '$dir' is a fold point of another package (-> '$ancestor_target'), so '$link_path' cannot be created below it"
+                return 1
             else
+                # The nearest symlink gives the full canonical path.
+                [[ "$_stow_sh_ancestor_foreign" == true ]] \
+                    || _stow_sh_ancestor_canonical="$ancestor_target${link_path#"$dir"}"
                 _stow_sh_ancestor_foreign=true
             fi
         fi
@@ -567,14 +867,16 @@ stow_sh::__check_ancestors() {
 # Handle a symlink that occupies the link path: accept it if it already
 # points to the source, or remove it under --force.
 #
-# Usage: stow_sh::__clear_symlink source_path link_path rel_source
+# Usage: stow_sh::__clear_symlink source_path link_path rel_source \
+#        target_dir
 #   rel_source — the link content that stow creates for source_path
-# Returns: 0 if the link path is free, 1 on a conflict, 2 if nothing is left
+# Returns: 0 if the link path is free, 1 on a conflict or a failed command, 2 if nothing is left
 #          to do (already stowed, or announced by a dry-run)
 stow_sh::__clear_symlink() {
     local source_path="$1"
     local link_path="$2"
     local rel_source="$3"
+    local target_dir="$4"
 
     # Fast path: the link content matches exactly what stow creates (the
     # common case on a repeated stow) — no canonicalization forks needed.
@@ -597,14 +899,13 @@ stow_sh::__clear_symlink() {
         return 1
     fi
 
-    stow_sh::__begin_op \
+    stow_sh::__check_force "$link_path" "$target_dir" || return 1
+    stow_sh::__run_op \
         "remove conflicting symlink: '$link_path' -> '$existing_raw'" \
         "force $link_path" \
         "Removing conflicting symlink: '$link_path'" \
-        "+" "force $link_path (was -> $existing_raw)" || return 2
-    rm "$link_path"
-    unset '_stow_sh_readlink_cache[$link_path]'
-    return 0
+        "+" "force $link_path (was -> $existing_raw)" \
+        stow_sh::__delete_link "$link_path"
 }
 
 # Decide whether --force may delete a path. Refuses, with an error, in two
@@ -650,7 +951,7 @@ stow_sh::__check_force() {
 # the package under --adopt, or delete it under --force.
 #
 # Usage: stow_sh::__clear_real_path source_path link_path target_dir
-# Returns: 0 if the link path is free, 1 on a conflict, 2 if a dry-run
+# Returns: 0 if the link path is free, 1 on a conflict or a failed command, 2 if a dry-run
 #          announced the operation and nothing is left to do
 stow_sh::__clear_real_path() {
     local source_path="$1"
@@ -658,26 +959,34 @@ stow_sh::__clear_real_path() {
     local target_dir="$3"
 
     if stow_sh::is_adopt; then
-        stow_sh::__begin_op \
+        # A move over the other type fails or nests one path in the other.
+        # Two directories never get here, because they auto-unfold.
+        if [[ -d "$source_path" || -d "$link_path" ]]; then
+            stow_sh::log error "Conflict: cannot adopt '$link_path': only one of it and '$source_path' is a directory"
+            return 1
+        fi
+        local rc=0
+        stow_sh::__run_op \
             "adopt: '$link_path' -> '$source_path'" \
             "adopt $link_path" \
             "Adopting: '$link_path' -> '$source_path'" \
-            "+" "adopt $link_path -> $source_path" || return 2
-        mv "$link_path" "$source_path"
-        _stow_sh_pkg_mutated=true
+            "+" "adopt $link_path -> $source_path" \
+            mv -T "$link_path" "$source_path" || rc=$?
+        # A move that fails halfway can change the package too.
+        [[ $rc -ne 2 ]] && _stow_sh_pkg_mutated=true
+        return "$rc"
     elif stow_sh::is_force; then
         stow_sh::__check_force "$link_path" "$target_dir" || return 1
-        stow_sh::__begin_op \
+        stow_sh::__run_op \
             "remove conflicting path: '$link_path'" \
             "force $link_path" \
             "Removing conflicting path: '$link_path'" \
-            "+" "force $link_path" || return 2
-        rm -f "$link_path"
+            "+" "force $link_path" \
+            rm -f "$link_path"
     else
         stow_sh::log error "Conflict: '$link_path' already exists (use --adopt or --force)"
         return 1
     fi
-    return 0
 }
 
 # Create a single symlink, handling conflicts.
@@ -691,7 +1000,7 @@ stow_sh::__clear_real_path() {
 # and realpath computes it when an ancestor is a foreign symlink.
 #
 # Usage: stow_sh::__create_link source_path link_path pkg_dir target_dir
-# Returns: 0 on success, 1 on unresolvable conflict
+# Returns: 0 on success, 1 on unresolvable conflict or a failed command
 stow_sh::__create_link() {
     local source_path="$1"
     local link_path="$2"
@@ -703,12 +1012,42 @@ stow_sh::__create_link() {
         return 1
     fi
 
+    stow_sh::__check_claims "$source_path" "$link_path" "$target_dir" || return 1
+
     # The steps below return 0 to go on, 1 on a conflict, and 2 when nothing
     # is left to do for this link.
     local rc=0
     stow_sh::__check_ancestors "$link_path" "$pkg_dir" "$target_dir" || rc=$?
     [[ $rc -eq 2 ]] && return 0
     [[ $rc -ne 0 ]] && return 1
+
+    # Two link paths can name one place through a foreign symlink, so the
+    # claim uses the canonical path there.
+    local claim_path="$link_path"
+    if [[ "$_stow_sh_ancestor_foreign" == true ]]; then
+        claim_path="$_stow_sh_ancestor_canonical"
+        stow_sh::__check_claims "$source_path" "$claim_path" "$target_dir" || return 1
+    fi
+
+    # A directory that meets a real directory gets a link for each child. A
+    # child directory that does not exist at the target becomes a directory
+    # symlink (fold). One that does exist unfolds in turn. A dry-run does not
+    # see a directory that this pass creates, but the claims hold it.
+    if [[ -d "$source_path" ]] && { [[ -n "${_stow_sh_claimed_under[$claim_path]+set}" ]] ||
+        [[ "$_stow_sh_link_void" == false && -d "$link_path" && ! -L "$link_path" ]]; }; then
+        stow_sh::log debug 1 "Auto-unfolding: '$link_path' is a real directory, linking children"
+        stow_sh::__each_child stow_sh::__create_link "$source_path" "$link_path" "$pkg_dir" "$target_dir"
+        return
+    fi
+
+    # In a dry-run, only the claim shows a link that this pass made before.
+    if stow_sh::is_dry_run && [[ -n "${_stow_sh_claims[$claim_path]+set}" ]]; then
+        stow_sh::__log_already_stowed "'$link_path'"
+        return 0
+    fi
+
+    _stow_sh_claims["$claim_path"]="$source_path"
+    stow_sh::__mark_ancestors "$claim_path" _stow_sh_claimed_under "$target_dir"
 
     stow_sh::__parent_of "$link_path"
     local link_dir="$_stow_sh_parent"
@@ -721,20 +1060,15 @@ stow_sh::__create_link() {
         rel_source="$_stow_sh_rel"
     fi
 
-    if [[ "$_stow_sh_ancestor_unfolded" == true ]]; then
+    if [[ "$_stow_sh_link_void" == true ]]; then
         # What a check finds through an unfolded fold point is the content of
         # the package, not a conflict. A real unfold empties that view. A
-        # dry-run pass keeps the symlink and still reads through it. A false
-        # conflict there stops the pre-flight of a clean run.
-        stow_sh::log debug 2 "Ignoring state at '$link_path' — visible only through an unfolded fold point"
+        # dry-run pass keeps the symlink and still reads through it. The same
+        # holds for a link that the pass would delete. A false conflict there
+        # stops the pre-flight of a clean run.
+        stow_sh::log debug 2 "Ignoring state at '$link_path' — gone at this point of the run"
     elif [[ -L "$link_path" ]]; then
-        stow_sh::__clear_symlink "$source_path" "$link_path" "$rel_source" || rc=$?
-    elif [[ -d "$source_path" && -d "$link_path" ]]; then
-        # A child directory that does not exist at the target becomes a
-        # directory symlink (fold). One that does exist unfolds in turn.
-        stow_sh::log debug 1 "Auto-unfolding: '$link_path' is a real directory, linking children"
-        stow_sh::__each_child stow_sh::__create_link "$source_path" "$link_path" "$pkg_dir" "$target_dir"
-        return
+        stow_sh::__clear_symlink "$source_path" "$link_path" "$rel_source" "$target_dir" || rc=$?
     elif [[ -e "$link_path" ]]; then
         stow_sh::__clear_real_path "$source_path" "$link_path" "$target_dir" || rc=$?
     fi
@@ -746,29 +1080,48 @@ stow_sh::__create_link() {
             stow_sh::log debug 1 "WOULD mkdir -p '$link_dir'"
         else
             stow_sh::log debug 2 "Creating directory: '$link_dir'"
-            mkdir -p "$link_dir"
+            if ! mkdir -p "$link_dir"; then
+                stow_sh::log error "Cannot create directory: '$link_dir'"
+                return 1
+            fi
         fi
     fi
 
-    stow_sh::__begin_op \
+    stow_sh::__run_op \
         "link: '$link_path' -> '$rel_source'" \
         "link $link_path -> $rel_source" \
         "Linking: '$link_path' -> '$rel_source'" \
-        "+" "$link_path -> $rel_source" || return 0
-    ln -s "$rel_source" "$link_path"
+        "+" "$link_path -> $rel_source" \
+        ln -sT "$rel_source" "$link_path" || rc=$?
+    [[ $rc -eq 1 ]] && return 1
     return 0
+}
+
+# Check if a link belongs to the package under its own path: it points to a
+# path in the package that maps to this link path. That holds for each variant
+# of a file (.rc##os.linux, .rc##os.darwin), whichever one the link points to.
+#
+# Usage: stow_sh::__is_own_link link_target link_path pkg_dir target_dir
+#   link_target — canonical path that the link points to
+# Returns: 0 if the link belongs to the package, 1 otherwise
+stow_sh::__is_own_link() {
+    local pkg_dir="$3"
+    [[ "$1" != "$pkg_dir" ]] && stow_sh::__is_within "$1" "$pkg_dir" || return 1
+    stow_sh::__link_rel "${1#"$pkg_dir"/}"
+    [[ "$2" == "${4%/}/$_stow_sh_link_rel" ]]
 }
 
 # Remove the fold point that covers a link path, if an ancestor directory is
 # one. The ancestor symlink covers each file below it, so the first file
 # removes it, and the later files find it in _stow_sh_handled_ancestors.
 #
-# Usage: stow_sh::__remove_covering_fold source_path link_path target_dir
+# Usage: stow_sh::__remove_covering_fold source_path link_path pkg_dir target_dir
 # Returns: 0 on success, 1 if no ancestor covers link_path or the removal fails
 stow_sh::__remove_covering_fold() {
     local source_path="$1"
     local link_path="$2"
-    local target_dir="$3"
+    local pkg_dir="$3"
+    local target_dir="$4"
 
     # Computed on the first symlink ancestor only: the common case (ancestor
     # already handled) then costs zero forks.
@@ -785,33 +1138,54 @@ stow_sh::__remove_covering_fold() {
             ancestor_target="$(readlink -f "$dir")"
             [[ -n "$canonical_source" ]] || canonical_source="$(readlink -f "$source_path")"
             # The ancestor covers this file if its resolved target is a
-            # prefix of the file's source (both canonical).
-            if [[ "$canonical_source" == "$ancestor_target"/* ]]; then
-                stow_sh::log debug 1 "Removing ancestor fold point: '$dir' (covers '$link_path')"
+            # prefix of the file's source (both canonical), or if it is
+            # another variant of the same directory.
+            if [[ "$canonical_source" == "$ancestor_target"/* ]] ||
+                stow_sh::__is_own_link "$ancestor_target" "$dir" "$pkg_dir" "$target_dir"; then
                 _stow_sh_handled_ancestors["$dir"]=1
-                stow_sh::__remove_link "$ancestor_target" "$dir" "$target_dir"
+                # The sweep of a restow decided on this fold point: it keeps
+                # it, or a dry-run still sees one that comes apart.
+                [[ -n "${_stow_sh_unfolded_folds[$dir]+set}" ]] && return 0
+                stow_sh::log debug 1 "Removing ancestor fold point: '$dir' (covers '$link_path')"
+                stow_sh::__remove_link "$ancestor_target" "$dir" "$pkg_dir" "$target_dir"
                 return
             fi
         fi
         stow_sh::__parent_of "$dir"
         dir="$_stow_sh_parent"
     done
+    stow_sh::__is_alias_claimed_by_other "$source_path" "$link_path" "$pkg_dir" "$target_dir" && return 0
     stow_sh::log error "Cannot unstow: '$link_path' is not a symlink"
     return 1
 }
 
-# Remove a single symlink if it points to the expected source.
+# Remove a single symlink if it points to the expected source, or to another
+# variant of it in the package.
 #
 # After removal, cleans up empty parent directories up to (but not
 # including) target_dir. A real directory where the source is a directory too
 # is an auto-unfolded fold point: each child is removed on its own.
 #
-# Usage: stow_sh::__remove_link expected_source link_path target_dir
-# Returns: 0 on success, 1 if the link doesn't point where expected
+# Usage: stow_sh::__remove_link expected_source link_path pkg_dir target_dir
+# Returns: 0 on success, 1 if the link doesn't point where expected or a
+#          command failed
 stow_sh::__remove_link() {
     local expected_source="$1"
     local link_path="$2"
-    local target_dir="$3"
+    local pkg_dir="$3"
+    local target_dir="$4"
+
+    # A link that this run made for another package is not a link to unstow.
+    if stow_sh::__is_claimed_by_other "$expected_source" "$link_path" "$pkg_dir" "$target_dir"; then
+        stow_sh::log debug 1 "Already unstowed: '$link_path' belongs to another package in this run"
+        return 0
+    fi
+
+    # A claimed path holds a link again after its deletion.
+    if [[ -z "${_stow_sh_claims[$link_path]+set}" ]] && stow_sh::__is_vacated "$link_path" "$target_dir"; then
+        stow_sh::log debug 1 "Already unstowed (does not exist): '$link_path'"
+        return 0
+    fi
 
     if [[ ! -L "$link_path" ]]; then
         if [[ ! -e "$link_path" ]]; then
@@ -820,10 +1194,10 @@ stow_sh::__remove_link() {
         fi
         if [[ -d "$expected_source" && -d "$link_path" ]]; then
             stow_sh::log debug 1 "Auto-unfolding unstow: '$link_path' is a real directory, removing children"
-            stow_sh::__each_child stow_sh::__remove_link "$expected_source" "$link_path" "$target_dir"
+            stow_sh::__each_child stow_sh::__remove_link "$expected_source" "$link_path" "$pkg_dir" "$target_dir"
             return
         fi
-        stow_sh::__remove_covering_fold "$expected_source" "$link_path" "$target_dir"
+        stow_sh::__remove_covering_fold "$expected_source" "$link_path" "$pkg_dir" "$target_dir"
         return
     fi
 
@@ -840,26 +1214,38 @@ stow_sh::__remove_link() {
         local actual_target canonical_source
         actual_target="$(readlink -f "$link_path")"
         canonical_source="$(readlink -f "$expected_source")"
-        if [[ "$actual_target" != "$canonical_source" ]]; then
+        if [[ "$actual_target" != "$canonical_source" ]] &&
+            ! stow_sh::__is_own_link "$actual_target" "$link_path" "$pkg_dir" "$target_dir"; then
+            stow_sh::__is_alias_claimed_by_other "$expected_source" "$link_path" "$pkg_dir" "$target_dir" && return 0
             stow_sh::log error "Cannot unstow: '$link_path' points to '$actual_target', not '$canonical_source'"
             return 1
         fi
     fi
 
-    stow_sh::__begin_op \
+    local rc=0
+    stow_sh::__run_op \
         "unlink: '$link_path'" \
         "unlink $link_path" \
         "Unlinking: '$link_path'" \
-        "-" "$link_path" || return 0
-    rm "$link_path"
-    unset '_stow_sh_readlink_cache[$link_path]'
+        "-" "$link_path" \
+        stow_sh::__delete_link "$link_path" || rc=$?
+    [[ $rc -eq 1 ]] && return 1
+    unset '_stow_sh_claims[$link_path]'
+    if [[ $rc -eq 2 ]]; then
+        stow_sh::__vacate "$link_path" "$target_dir"
+        return 0
+    fi
 
     # Clean up empty parent directories. link_path is "$target_dir/...", so
-    # the textual walk always meets target_dir.
+    # the textual walk always meets target_dir. A symlink among the parents
+    # belongs to the user and stays, with everything above it.
     local dir="$link_dir"
-    while [[ "$dir" != "$target_dir" && "$dir" != "/" ]] && stow_sh::__is_dir_empty "$dir"; do
+    while [[ "$dir" != "$target_dir" && "$dir" != "/" && ! -L "$dir" ]] && stow_sh::__is_dir_empty "$dir"; do
         stow_sh::log debug 2 "Removing empty directory: '$dir'"
-        rmdir "$dir"
+        if ! rmdir "$dir"; then
+            stow_sh::log error "Cannot remove empty directory: '$dir'"
+            return 1
+        fi
         stow_sh::__parent_of "$dir"
         dir="$_stow_sh_parent"
     done

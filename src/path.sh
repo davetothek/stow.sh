@@ -57,11 +57,12 @@ stow_sh::__relpath() {
 
 # Check if a path is a directory itself or lies below it. The comparison is
 # textual and stops at a path boundary: "/p/vim-extra" is not within "/p/vim".
+# Each absolute path is within "/". No path is within an empty directory name.
 #
 # Usage: stow_sh::__is_within path dir
 # Returns: 0 if path is dir or below dir, 1 otherwise
 stow_sh::__is_within() {
-    [[ "$1" == "$2" || "$1" == "$2"/* ]]
+    [[ -n "$2" && ( "$1" == "$2" || "$1" == "${2%/}"/* ) ]]
 }
 
 # Record each ancestor directory of a path as a key in an associative array,
@@ -87,16 +88,19 @@ stow_sh::__mark_ancestors() {
     return 0
 }
 
-# Check if an associative array holds any ancestor directory of a path.
+# Check if an associative array holds any ancestor directory of a path. The
+# walk stops before ".", "/", and the optional stop directory. On success,
+# _stow_sh_parent is the nearest ancestor that the array holds.
 #
-# Usage: stow_sh::__has_ancestor_in path set_name
+# Usage: stow_sh::__has_ancestor_in path set_name [stop_dir]
 #   set_name — name of the associative array
 # Returns: 0 if at least one ancestor is a key, 1 otherwise
 stow_sh::__has_ancestor_in() {
     local -n _lookup_set="$2"
+    local stop_dir="${3:-.}"
 
     stow_sh::__parent_of "$1"
-    while [[ "$_stow_sh_parent" != "." && "$_stow_sh_parent" != "/" ]]; do
+    while [[ "$_stow_sh_parent" != "$stop_dir" && "$_stow_sh_parent" != "." && "$_stow_sh_parent" != "/" ]]; do
         [[ -n "${_lookup_set[$_stow_sh_parent]+set}" ]] && return 0
         stow_sh::__parent_of "$_stow_sh_parent"
     done

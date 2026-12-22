@@ -171,9 +171,33 @@ the source and the default target are canonical paths.
    conflict is found, `main()` prints it and exits with **zero changes made**.
 2. **Apply** — only reached if pre-flight was clean; runs for real.
 
+A pre-flight changes nothing on disk, so three records in `src/stow.sh` hold
+what the pass did up to now. `begin_pass()` clears them at the start of each
+pass:
+
+- `_stow_sh_claims` maps each link path to its source. `__check_claims`
+  reports a conflict when a second source maps to the path (two true variants
+  of one file, or two packages), or when a link lies below a claimed path. The
+  same source is not a conflict, so `-R x -S x` works.
+- `_stow_sh_claimed_under` holds the ancestor directories of the claimed
+  links. A fold point over such a directory auto-unfolds. A file over it is a
+  conflict.
+- `_stow_sh_vacated` holds the paths that a dry-run pass would delete, so
+  `-D a -S b` can replace a path of `a`. The order is restow, unstow, stow.
+
+`__check_ancestors` reports two more conflicts, which `--force` and `--adopt`
+do not resolve: an ancestor that is not a directory, and an ancestor symlink
+into another package of the source directory. A link below the second one would
+land inside that package. A user symlink that leads outside the source
+directory is not a conflict, and the link goes through it.
+
+The operations run under `||`, where `set -e` has no effect. `__run_op` and the
+`mkdir`/`rmdir` calls therefore check each command, log an error, and return
+non-zero. `__run_op` prints the report line only after the command succeeds.
+
 The two `--force` safety guards in `__check_force` (refuse to delete outside
 the target dir, and refuse to recursively delete a real directory) run *before*
-`__begin_op` returns on a dry-run, so a `--force` conflict that cannot be resolved is
+`__run_op` returns on a dry-run, so a `--force` conflict that cannot be resolved is
 also caught during pre-flight rather than half-applied. A user-supplied
 `--dry-run` skips the apply pass entirely.
 
@@ -305,7 +329,7 @@ or a new `.stowignore` pattern — makes the fold point stale. `fold_targets`
 already drops such a directory and resolves individual files instead, so the
 detection happens in `__create_link`, through `__check_ancestors`.
 
-`stow_package` records the plan of the run in `_stow_sh_planned_links` (link
+`__plan_and_sweep` records the plan of the run in `_stow_sh_planned_links` (link
 paths) and `_stow_sh_planned_under` (their ancestor directories) before it
 creates a link. The ancestor walk in `__check_ancestors` then reads the plan:
 
@@ -321,7 +345,9 @@ fold pointed the write of an application at the package, so the file sits in
 the repository, where `git clean -xdf` removes it. The move puts the file at
 the target, where the application reads it, and leaves the repository clean.
 
-Eviction is on by default and gated three ways:
+A fold point that serves only planned files (for example under `--no-folding`)
+comes apart without a move. Else, eviction is on by default and gated three
+ways:
 
 - **Only untracked files move.** `__unfold_stale` records the tracked files
   below the fold point (`git ls-files`) in `_stow_sh_evict_tracked`, and the
@@ -361,8 +387,10 @@ point, and a fold point whose whole subtree the filter removed has none (#5).
 package's directories, computes each one's link path, and hands any
 package-pointing symlink that the plan does not hold to `__unfold_stale`. It
 prunes at planned fold points, foreign symlinks, and paths absent from the
-target, so it costs a few lstat calls per run. Bare `-D` does not run the
-sweep — see Known Issues.
+target, so it costs a few lstat calls per run. `restow_package` runs the sweep
+before its unstow phase, because the unstow deletes a fold point without a look
+at the files that it serves. Bare `-D` does not run the sweep — see Known
+Issues.
 
 ### Module Dependency Graph
 
@@ -395,13 +423,18 @@ State variables use `_stow_sh_` prefix with getter functions (e.g. `stow_sh::get
 1. **Subshell getter overhead**: every `$(stow_sh::get_*)` call forks a subshell.
 2. **Unstow does not sweep**: a bare `-D` on a package whose folded directory
    became fully filtered resolves zero targets and leaves the fold point.
-   A re-stow or restow clears it first (the sweep runs in `stow_package`).
+   A re-stow or restow clears it first (the sweep runs in `__plan_and_sweep`).
 3. **`.editorconfig` does not describe the shell style to shfmt**: shfmt does
    not honour `indent_switch_case`, so it outdents `fi`/`esac` inside case
    arms, and `keep_padding` misaligns one-line arms. It also reads the
    hyphenated subscripts `flag_seen[no-git]` and `flag_seen[no-evict]` as
    arithmetic and adds spaces to the keys. The tree is not shfmt-clean, so
    `make lint` treats the shfmt diff as advisory. Do not run `make fmt`.
+4. **No split of another package's fold point**: GNU Stow unfolds it and links
+   the files of both packages. Here the run reports a conflict. `--no-folding`
+   with both packages in one run opens the fold point.
+5. **A package that is a symlink out of the source directory** resolves to its
+   real path, so its fold points look like user symlinks to other packages.
 
 ## Development Guidelines
 

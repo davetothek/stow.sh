@@ -1117,7 +1117,7 @@ teardown() {
     [ "$status" -eq 0 ]
 }
 
-@test "stow_package treats a fold point of a prefix-named sibling package as foreign" {
+@test "stow_package reports a conflict for a fold point of a prefix-named sibling package" {
     # "mypkg" is a string prefix of "mypkg-extra", but not its parent
     local sibling="$TEST_DIR/source/mypkg-extra"
     mkdir -p "$sibling/app" "$PKG_DIR/app"
@@ -1126,16 +1126,18 @@ teardown() {
     echo "ours" > "$PKG_DIR/app/y.conf"
     git -C "$TEST_DIR/source" add .
     ln -s "../source/mypkg-extra/app" "$TARGET_DIR/app"
+    _stow_sh_source="$TEST_DIR/source"
 
     run stow_sh::stow_package "$PKG_DIR" "$TARGET_DIR" "app/y.conf"
-    [ "$status" -eq 0 ]
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"Conflict: '$TARGET_DIR/app' is a fold point of another package"* ]]
     [[ "$output" != *"unfold"* ]]
     [[ "$output" != *"evict"* ]]
 
     # The fold point and the content of the other package stay
     [ "$(readlink "$TARGET_DIR/app")" = "../source/mypkg-extra/app" ]
     [ -f "$sibling/app/x.conf" ] && [ ! -L "$sibling/app/x.conf" ]
-    [ "$(cat "$TARGET_DIR/app/y.conf")" = "ours" ]
+    [ ! -e "$sibling/app/y.conf" ] && [ ! -L "$sibling/app/y.conf" ]
 }
 
 @test "stow_package reports a conflict below a prefix-named sibling's fold point" {
@@ -1213,4 +1215,174 @@ teardown() {
     [ ! -e "$TARGET_DIR/a" ]
     [ -d "$TARGET_DIR" ]
     [ -L "$TEST_DIR/alias" ]
+}
+
+# =============================================================================
+# Failing commands
+# =============================================================================
+
+# Each test shadows one command with a function that fails, because the suite
+# can run as root, where file permissions do not stop a command.
+
+@test "stow_package reports a failed ln as an error" {
+    echo "x" > "$PKG_DIR/.rc"
+    ln() { return 1; }
+
+    run stow_sh::stow_package "$PKG_DIR" "$TARGET_DIR" ".rc"
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"[ERR] Operation failed: Linking: '$TARGET_DIR/.rc'"* ]]
+    [[ "$output" != *"+ $TARGET_DIR/.rc"* ]]
+}
+
+@test "stow_package reports a failed mkdir as an error" {
+    mkdir -p "$PKG_DIR/app"
+    echo "x" > "$PKG_DIR/app/rc"
+    mkdir() { return 1; }
+
+    run stow_sh::stow_package "$PKG_DIR" "$TARGET_DIR" "app/rc"
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"[ERR] Cannot create directory: '$TARGET_DIR/app'"* ]]
+    [[ "$output" != *"+ $TARGET_DIR/app/rc"* ]]
+}
+
+@test "stow_package --adopt reports a failed mv and keeps both files" {
+    echo "ours" > "$PKG_DIR/.rc"
+    echo "theirs" > "$TARGET_DIR/.rc"
+    _stow_sh_adopt=true
+    mv() { return 1; }
+
+    run stow_sh::stow_package "$PKG_DIR" "$TARGET_DIR" ".rc"
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"[ERR] Operation failed: Adopting:"* ]]
+    [[ "$output" != *"+ "* ]]
+    [ "$(cat "$PKG_DIR/.rc")" = "ours" ]
+    [ ! -L "$TARGET_DIR/.rc" ]
+    [ "$(cat "$TARGET_DIR/.rc")" = "theirs" ]
+}
+
+@test "stow_package --force reports a failed rm as an error" {
+    echo "ours" > "$PKG_DIR/.file"
+    echo "ours" > "$PKG_DIR/.link"
+    echo "theirs" > "$TARGET_DIR/.file"
+    ln -s /nowhere "$TARGET_DIR/.link"
+    _stow_sh_force=true
+    rm() { return 1; }
+
+    run stow_sh::stow_package "$PKG_DIR" "$TARGET_DIR" ".file" ".link"
+    unset -f rm
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"[ERR] Operation failed: Removing conflicting path: '$TARGET_DIR/.file'"* ]]
+    [[ "$output" == *"[ERR] Operation failed: Removing conflicting symlink: '$TARGET_DIR/.link'"* ]]
+    [[ "$output" != *"+ "* ]]
+}
+
+@test "unstow_package reports a failed rm as an error" {
+    echo "x" > "$PKG_DIR/.rc"
+    ln -s "../source/mypkg/.rc" "$TARGET_DIR/.rc"
+    rm() { return 1; }
+
+    run stow_sh::unstow_package "$PKG_DIR" "$TARGET_DIR" ".rc"
+    unset -f rm
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"[ERR] Operation failed: Unlinking: '$TARGET_DIR/.rc'"* ]]
+    [[ "$output" != *"- $TARGET_DIR/.rc"* ]]
+}
+
+@test "unstow_package reports a failed rmdir as an error" {
+    mkdir -p "$PKG_DIR/app" "$TARGET_DIR/app"
+    echo "x" > "$PKG_DIR/app/rc"
+    ln -s "../../source/mypkg/app/rc" "$TARGET_DIR/app/rc"
+    rmdir() { return 1; }
+
+    run stow_sh::unstow_package "$PKG_DIR" "$TARGET_DIR" "app/rc"
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"[ERR] Cannot remove empty directory: '$TARGET_DIR/app'"* ]]
+}
+
+@test "stow_package unfold does not evict when the fold point cannot be replaced" {
+    mkdir -p "$PKG_DIR/app"
+    git -C "$PKG_DIR" init -q
+    echo "cfg" > "$PKG_DIR/app/config"
+    echo "state" > "$PKG_DIR/app/state"
+    ln -s "../source/mypkg/app" "$TARGET_DIR/app"
+    rm() { return 1; }
+
+    run stow_sh::stow_package "$PKG_DIR" "$TARGET_DIR" "app/config"
+    unset -f rm
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"[ERR] Operation failed: Unfolding stale fold point:"* ]]
+    [[ "$output" != *"+ "* ]]
+    [ "$(cat "$PKG_DIR/app/state")" = "state" ]
+}
+
+@test "stow_package unfold continues with the next entry after a failed mv" {
+    mkdir -p "$PKG_DIR/app"
+    git -C "$PKG_DIR" init -q
+    echo "cfg" > "$PKG_DIR/app/config"
+    echo "a" > "$PKG_DIR/app/state-a"
+    echo "b" > "$PKG_DIR/app/state-b"
+    ln -s "../source/mypkg/app" "$TARGET_DIR/app"
+    mv() { [[ "$*" != *state-a* ]] && command mv "$@"; }
+
+    run stow_sh::stow_package "$PKG_DIR" "$TARGET_DIR" "app/config"
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"[ERR] Operation failed: Evicting: '$PKG_DIR/app/state-a'"* ]]
+    [ "$(cat "$PKG_DIR/app/state-a")" = "a" ]
+    [ "$(cat "$TARGET_DIR/app/state-b")" = "b" ]
+}
+
+# =============================================================================
+# Guards and mismatched types
+# =============================================================================
+
+@test "__check_force accepts a path below a root target" {
+    echo "x" > "$TARGET_DIR/rc"
+
+    run stow_sh::__check_force "$TARGET_DIR/rc" "/"
+    [ "$status" -eq 0 ]
+    run stow_sh::__check_force "/no-such-file" "/"
+    [ "$status" -eq 0 ]
+}
+
+@test "stow_package --force keeps a symlink that lies outside the target" {
+    mkdir -p "$PKG_DIR/.config" "$TEST_DIR/elsewhere"
+    echo "ours" > "$PKG_DIR/.config/rc"
+    ln -s "$TEST_DIR/elsewhere" "$TARGET_DIR/.config"
+    ln -s /nowhere "$TEST_DIR/elsewhere/rc"
+    _stow_sh_force=true
+
+    run stow_sh::stow_package "$PKG_DIR" "$TARGET_DIR" ".config/rc"
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"Refusing to force-remove '$TARGET_DIR/.config/rc': resolves outside target"* ]]
+    [ "$(readlink "$TEST_DIR/elsewhere/rc")" = "/nowhere" ]
+}
+
+@test "unstow_package stops the parent cleanup at a symlink" {
+    mkdir -p "$PKG_DIR/.config/app" "$TEST_DIR/elsewhere"
+    echo "x" > "$PKG_DIR/.config/app/rc"
+    ln -s "$TEST_DIR/elsewhere" "$TARGET_DIR/.config"
+    stow_sh::stow_package "$PKG_DIR" "$TARGET_DIR" ".config/app/rc"
+
+    run stow_sh::unstow_package "$PKG_DIR" "$TARGET_DIR" ".config/app/rc"
+    [ "$status" -eq 0 ]
+    [[ "$output" != *"rmdir"* ]]
+    [ -L "$TARGET_DIR/.config" ]
+    [ -d "$TEST_DIR/elsewhere" ]
+    [ ! -e "$TEST_DIR/elsewhere/app" ]
+}
+
+@test "stow_package does not evict when git cannot list the tracked files" {
+    mkdir -p "$PKG_DIR/app"
+    git -C "$PKG_DIR" init -q
+    echo "cfg" > "$PKG_DIR/app/config"
+    echo "tracked" > "$PKG_DIR/app/tracked"
+    git -C "$PKG_DIR" add .
+    ln -s "../source/mypkg/app" "$TARGET_DIR/app"
+    echo "corrupt" > "$PKG_DIR/.git/index"
+
+    run stow_sh::stow_package "$PKG_DIR" "$TARGET_DIR" "app/config"
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"Cannot list the tracked files"* ]]
+    [ -L "$TARGET_DIR/app" ]
+    [ -f "$PKG_DIR/app/tracked" ]
 }
