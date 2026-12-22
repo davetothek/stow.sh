@@ -7,6 +7,7 @@
 setup() {
     # Source fresh copies — order matters: log first, then args
     source "$BATS_TEST_DIRNAME/../src/log.sh"
+    source "$BATS_TEST_DIRNAME/../src/path.sh"
     source "$BATS_TEST_DIRNAME/../src/args.sh"
 
     # Disable git auto-detection by forcing --no-git in most tests
@@ -404,6 +405,40 @@ parse_no_git() {
     stow_sh::setup_paths
     [[ "$(stow_sh::get_target)" == "$(readlink -f "$tmp/real_target")" ]]
 
+    rm -rf "$tmp"
+}
+
+@test "setup_paths: rejects a target that is the source" {
+    tmp="$(mktemp -d)"
+    mkdir -p "$tmp/s/pkg"
+    parse_no_git -d "$tmp/s" -t "$tmp/s" -S pkg
+    run stow_sh::setup_paths
+    rm -rf "$tmp"
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"Target directory"* ]]
+}
+
+@test "setup_paths: rejects a target inside the source or a package" {
+    tmp="$(mktemp -d)"
+    mkdir -p "$tmp/s/pkg/sub" "$tmp/s/other" "$tmp/outside/sub"
+    ln -s "$tmp/outside" "$tmp/s/linked"
+
+    local args
+    for args in "$tmp/s/other pkg" "$tmp/s/pkg/sub pkg" "$tmp/outside linked" "$tmp/outside/sub linked"; do
+        run bash -c 'source "$1/log.sh"; source "$1/path.sh"; source "$1/args.sh"
+            stow_sh::parse_args -G -d "$2" -t "$3" -D "$4"; stow_sh::setup_paths' \
+            _ "$BATS_TEST_DIRNAME/../src" "$tmp/s" ${args}
+        [ "$status" -eq 1 ]
+        [[ "$output" == *"Target directory"* ]]
+    done
+    rm -rf "$tmp"
+}
+
+@test "setup_paths: a target that shares a name prefix with a package is allowed" {
+    tmp="$(mktemp -d)"
+    mkdir -p "$tmp/s/vi" "$tmp/s-home"
+    parse_no_git -d "$tmp/s" -t "$tmp/s-home" -S vi
+    stow_sh::setup_paths
     rm -rf "$tmp"
 }
 

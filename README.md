@@ -128,7 +128,8 @@ Actions:
 Directories:
   -d, --dir DIR, --dir=DIR    Source directory (default: .)
   -t, --target DIR, --target=DIR
-                              Target directory (default: parent of source)
+                              Target directory (default: parent of source);
+                              not the source or a package, nor inside one
 
 Filtering:
   -g, --git / -G, --no-git    Honour .gitignore (default: on inside a git repo)

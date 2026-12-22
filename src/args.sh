@@ -14,7 +14,7 @@
 # auto-discovers subdirectories of the source directory. If none are found, falls back to self-stow mode
 # (treating the source directory itself as the package).
 #
-# Depends on: log.sh (which also owns the verbosity level)
+# Depends on: log.sh (which also owns the verbosity level), path.sh
 
 # --- Module state ---
 
@@ -108,6 +108,8 @@ Directories:
   -t, --target DIR, --target=DIR
                             Target directory for symlinks
                             (default: parent of source directory)
+                            It must not be, or lie inside, the source
+                            directory or a package
 
 Filtering:
   -g, --git                 Use .gitignore rules to skip ignored files
@@ -500,6 +502,7 @@ stow_sh::parse_args() {
 #
 # If -d was not given, defaults to the current directory. If -t was not given,
 # defaults to the parent of the source directory (matching GNU Stow behavior).
+# A target inside the source or a package directory is an error.
 #
 # Usage: stow_sh::setup_paths
 stow_sh::setup_paths() {
@@ -527,5 +530,24 @@ stow_sh::setup_paths() {
             resolved+=("$(readlink -f "$_stow_sh_source/$pkg")")
         done
         packages=("${resolved[@]}")
+    done
+
+    stow_sh::__check_target
+}
+
+# Exit with an error when the target overlaps content to be linked: a target
+# that is or lies inside the source directory or a package of the run. Links
+# there would replace or pollute package files. The source directory, and a
+# package, may lie inside the target.
+#
+# Usage: stow_sh::__check_target
+stow_sh::__check_target() {
+    local dir
+    for dir in "$_stow_sh_source" "${_stow_sh_stow_packages[@]}" \
+        "${_stow_sh_unstow_targets[@]}" "${_stow_sh_restow_targets[@]}"; do
+        if stow_sh::__is_within "$_stow_sh_target" "$dir"; then
+            stow_sh::log error "Target directory '$_stow_sh_target' is inside the source or package directory '$dir'"
+            exit 1
+        fi
     done
 }

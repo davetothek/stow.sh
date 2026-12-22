@@ -1774,6 +1774,25 @@ EOF
     [ ! -L "$TARGET_DIR/-n" ]
 }
 
+@test "integration: a target equal to the source leaves the package intact" {
+    echo "content" > "$SOURCE_DIR/file"
+
+    run "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$SOURCE_DIR" --force .
+    [ "$status" -eq 1 ]
+    [ ! -L "$SOURCE_DIR/file" ]
+    [ "$(cat "$SOURCE_DIR/file")" = "content" ]
+}
+
+@test "integration: a target inside a package gets no links" {
+    mkdir -p "$SOURCE_DIR/a/sub"
+    echo "content" > "$SOURCE_DIR/a/file"
+
+    run "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$SOURCE_DIR/a" -S a
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"Target directory"* ]]
+    [ ! -L "$SOURCE_DIR/a/sub" ]
+}
+
 @test "integration: an action flag apart from its package acts on that package only" {
     mkdir -p "$SOURCE_DIR/vim" "$SOURCE_DIR/bash"
     echo "v" > "$SOURCE_DIR/vim/.vimrc"
