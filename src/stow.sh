@@ -489,6 +489,13 @@ stow_sh::__unfold_stale() {
         return 0
     fi
 
+    # Without the list of tracked files, the walk would move repository content.
+    if [[ "$needs_evict" == true ]] && ! git -C "$source_dir" ls-files -z > /dev/null; then
+        stow_sh::log error "Cannot list the tracked files in '$source_dir' — '$fold_link' stays"
+        _stow_sh_unfolded_folds["$fold_link"]="error"
+        return 1
+    fi
+
     # Record each tracked file below the fold point, and each parent
     # directory of a tracked file. The walk refuses to move them.
     _stow_sh_evict_tracked=()

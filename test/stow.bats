@@ -1370,3 +1370,19 @@ teardown() {
     [ -d "$TEST_DIR/elsewhere" ]
     [ ! -e "$TEST_DIR/elsewhere/app" ]
 }
+
+@test "stow_package does not evict when git cannot list the tracked files" {
+    mkdir -p "$PKG_DIR/app"
+    git -C "$PKG_DIR" init -q
+    echo "cfg" > "$PKG_DIR/app/config"
+    echo "tracked" > "$PKG_DIR/app/tracked"
+    git -C "$PKG_DIR" add .
+    ln -s "../source/mypkg/app" "$TARGET_DIR/app"
+    echo "corrupt" > "$PKG_DIR/.git/index"
+
+    run stow_sh::stow_package "$PKG_DIR" "$TARGET_DIR" "app/config"
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"Cannot list the tracked files"* ]]
+    [ -L "$TARGET_DIR/app" ]
+    [ -f "$PKG_DIR/app/tracked" ]
+}
