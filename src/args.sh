@@ -147,7 +147,7 @@ Conflict handling:
   --no-evict                Keep a stale fold point in place and warn
 
 Output:
-  -v                        Show more detail (repeat for more: -vvv)
+  -v, --verbose             Show more detail (repeat for more: -vvv)
       --verbose=N           Set verbosity to level N directly
       --color=WHEN          Color output: auto, always, never (default: auto)
   -n, --no, --dry-run       Show what would be done without making changes
@@ -319,7 +319,7 @@ stow_sh::parse_args() {
                 stow_sh::log debug 2 "Enabled dry-run mode"
                 shift
                 ;;
-            -v)
+            -v | --verbose)
                 _stow_sh_debug_level=$((_stow_sh_debug_level + 1))
                 stow_sh::log debug 2 "Increased verbosity to $_stow_sh_debug_level"
                 shift

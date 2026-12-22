@@ -87,6 +87,11 @@ parse_no_git() {
     [[ "$(stow_sh::get_debug)" == "3" ]]
 }
 
+@test "parse_args: --verbose increments debug level" {
+    parse_no_git --verbose -v --verbose -S pkg
+    [[ "$(stow_sh::get_debug)" == "3" ]]
+}
+
 @test "parse_args: --color=never sets color mode" {
     parse_no_git --color=never -S pkg
     [[ "$(stow_sh::get_color_mode)" == "never" ]]

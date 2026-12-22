@@ -146,7 +146,7 @@ Conflicts:
   --evict / --no-evict        Move filtered files out of a stale fold (default) / keep it
 
 Output:
-  -v                          More detail (repeatable: -vvv)
+  -v, --verbose               More detail (repeatable: -vvv)
   --verbose=N                 Set the verbosity level
   -n, --no, --dry-run         Preview without changing anything
   --color=WHEN                auto | always | never
