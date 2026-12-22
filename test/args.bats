@@ -579,6 +579,12 @@ ops() {
     [[ "$output" == *"requires a value"* ]]
 }
 
+@test "parse_args: an empty --ignore-glob= value is an error" {
+    run stow_sh::parse_args -G --ignore-glob= -S pkg
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"requires a value"* ]]
+}
+
 @test "parse_args: a short option takes an attached value" {
     parse_no_git -d/src -t/dst -i'\.bak$' -I'*.md' -S pkg
     [ "$_stow_sh_dir" = "/src" ]

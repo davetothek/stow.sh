@@ -370,6 +370,7 @@ stow_sh::parse_args() {
                 shift 2
                 ;;
             --ignore-glob=*)
+                stow_sh::__require_value --ignore-glob "${1#*=}"
                 _stow_sh_ignore_glob+=("${1#*=}")
                 stow_sh::log debug 2 "Added ignore-glob pattern: ${1#*=}"
                 shift
