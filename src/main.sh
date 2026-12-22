@@ -335,7 +335,7 @@ main() {
     _stow_sh_preflight=false
 
     if [[ "$preflight_ok" == false ]]; then
-        stow_sh::log error "Aborting: conflicts detected — no changes made. Resolve the conflicts above, or re-run with --force (overwrite) or --adopt (absorb existing files)."
+        stow_sh::log error "Aborting: the pre-flight reported the errors above — no changes made. For a conflict with an existing file, --force (overwrite) or --adopt (absorb it into the package) can resolve it."
         exit 1
     fi
 
