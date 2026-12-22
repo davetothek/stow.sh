@@ -19,6 +19,7 @@ export STOW_ROOT="$ROOT"
 # Source all required modules
 source "$ROOT/src/version.sh"
 source "$ROOT/src/log.sh"
+source "$ROOT/src/path.sh"
 source "$ROOT/src/args.sh"
 source "$ROOT/src/conditions.sh"
 source "$ROOT/src/filter.sh"

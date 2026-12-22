@@ -16,8 +16,8 @@
 #
 # Completeness is verified by reading the actual filesystem (bash glob)
 # at each potential fold point, comparing disk contents against the
-# candidate list. This replaces the previous two-list approach that
-# required scanning the entire package tree upfront.
+# candidate list. The check needs one list only: the disk shows what the
+# filter dropped.
 #
 # Annotation-aware folding: an annotated directory (e.g. dir##cond/) CAN
 # be a fold point if all children inside it are clean (no ## in their own
@@ -31,21 +31,8 @@
 # a barrier are also protected — if .local/share is a barrier, .local
 # cannot be folded either (it must remain a real directory).
 #
-# Depends on: log.sh, conditions.sh (for stow_sh::has_annotation),
+# Depends on: log.sh, path.sh (parent, ancestor walks, directory listing),
 #             args.sh (for stow_sh::is_dotfiles)
-
-# Pure-bash dirname: sets _dir to the parent of $1, or "." if no slash.
-# Avoids forking a subprocess — critical for performance in tight loops.
-#
-# Usage: stow_sh::__parent_of "path/to/file"
-#        echo "$_dir"
-stow_sh::__parent_of() {
-    if [[ "$1" == */* ]]; then
-        _dir="${1%/*}"
-    else
-        _dir="."
-    fi
-}
 
 # Check if a directory contains any regular files (recursively).
 #
@@ -61,11 +48,10 @@ stow_sh::__parent_of() {
 # Returns: 0 if at least one regular file exists, 1 otherwise
 stow_sh::__dir_has_files() {
     local dir="$1"
-    local entry base
-    for entry in "$dir"/* "$dir"/.*; do
-        [[ ! -e "$entry" && ! -L "$entry" ]] && continue
-        base="${entry##*/}"
-        [[ "$base" == "." || "$base" == ".." ]] && continue
+    local entry
+    stow_sh::__list_dir "$dir"
+    # shellcheck disable=SC2154  # set by __list_dir (path.sh)
+    for entry in "${_stow_sh_entries[@]}"; do
         [[ -L "$entry" ]] && continue
         # Found a regular file — return immediately
         [[ -f "$entry" ]] && return 0
@@ -103,55 +89,29 @@ stow_sh::__dir_complete() {
     local -n _cand_children="$3"
     local -n _covered="$4"
 
-    local abs_dir="$pkg_root/$dir"
-
-    # Count entries on disk (regular files + real dirs, including dotfiles).
-    # Symlinks are skipped — scan_package uses find -type f which only
-    # emits regular files, so symlinks inside the package are not candidates.
+    # Compare two counts. disk_count is what the directory holds. cand_count
+    # is what the candidates account for: the direct child files, plus each
+    # subdirectory that is covered as a whole.
     #
-    # Subdirectories that contain no regular files (recursively) are also
-    # skipped — they are invisible to scan_package and irrelevant to fold
-    # completeness. This handles dirs like systemd's *.target.wants that
-    # contain only symlinks created by the system after the initial stow.
+    # Two kinds of entries stay out of both counts, because scan_package
+    # (find -type f) never emits them: symlinks, and subdirectories without a
+    # regular file at any depth (systemd's *.target.wants, for example).
     local -i disk_count=0
-    local entry base child_rel
-    for entry in "$abs_dir"/* "$abs_dir"/.*; do
-        # Skip . and .. and non-existent globs
-        [[ ! -e "$entry" && ! -L "$entry" ]] && continue
-        base="${entry##*/}"
-        [[ "$base" == "." || "$base" == ".." ]] && continue
-        # Skip symlinks — they are not scanned by find -type f
+    local -i cand_count="${_cand_children[$dir]:-0}"
+    local entry child_rel
+    stow_sh::__list_dir "$pkg_root/$dir"
+    for entry in "${_stow_sh_entries[@]}"; do
         [[ -L "$entry" ]] && continue
-        # Skip subdirectories that contain no regular files (only symlinks or empty)
         if [[ -d "$entry" ]]; then
-            child_rel="$dir/$base"
-            if [[ -z "${_covered[$child_rel]+set}" ]]; then
-                # Quick check: does this subdir have any regular files?
-                if ! stow_sh::__dir_has_files "$entry"; then
-                    stow_sh::log debug 3 "Dir '$child_rel' has no regular files — skipping in completeness check"
-                    continue
-                fi
+            child_rel="$dir/${entry##*/}"
+            if [[ -n "${_covered[$child_rel]+set}" ]]; then
+                cand_count+=1
+            elif ! stow_sh::__dir_has_files "$entry"; then
+                stow_sh::log debug 3 "Dir '$child_rel' has no regular files — skipping in completeness check"
+                continue
             fi
         fi
         disk_count+=1
-    done
-
-    # Count candidates that are direct children of this dir.
-    # candidate_children counts files; covered_dirs counts subdirs that folded.
-    local -i cand_count=0
-    cand_count="${_cand_children[$dir]:-0}"
-
-    # Also count covered subdirectories as "accounted for"
-    for entry in "$abs_dir"/* "$abs_dir"/.*; do
-        [[ ! -e "$entry" && ! -L "$entry" ]] && continue
-        base="${entry##*/}"
-        [[ "$base" == "." || "$base" == ".." ]] && continue
-        if [[ -d "$entry" && ! -L "$entry" ]]; then
-            child_rel="$dir/$base"
-            if [[ -n "${_covered[$child_rel]+set}" ]]; then
-                cand_count+=1
-            fi
-        fi
     done
 
     if [[ $disk_count -eq $cand_count ]]; then
@@ -175,8 +135,6 @@ stow_sh::__dir_complete() {
 # Usage: stow_sh::fold_targets [--barrier=PATH ...] pkg_root -- candidate1 candidate2 ...
 # Output: one resolved target per line (fold points + individual files), sorted
 stow_sh::fold_targets() {
-    local _dir  # scratch variable for __parent_of
-
     # Parse --barrier flags
     local -A barrier_dirs
     local has_barriers=false
@@ -185,12 +143,8 @@ stow_sh::fold_targets() {
         has_barriers=true
         stow_sh::log debug 2 "Fold barrier: '$barrier'"
         # Mark the barrier and all its ancestors as protected
-        local bdir="$barrier"
-        while [[ "$bdir" != "." && "$bdir" != "/" ]]; do
-            barrier_dirs["$bdir"]=1
-            stow_sh::__parent_of "$bdir"
-            bdir="$_dir"
-        done
+        barrier_dirs["$barrier"]=1
+        stow_sh::__mark_ancestors "$barrier" barrier_dirs
         shift
     done
 
@@ -217,7 +171,8 @@ stow_sh::fold_targets() {
     local candidate dir
     for candidate in "${candidates[@]}"; do
         stow_sh::__parent_of "$candidate"
-        dir="$_dir"
+        # shellcheck disable=SC2154  # set by __parent_of (path.sh)
+        dir="$_stow_sh_parent"
         if [[ "$dir" != "." ]]; then
             dir_child_count["$dir"]=$(( ${dir_child_count[$dir]:-0} + 1 ))
         fi
@@ -269,13 +224,7 @@ stow_sh::fold_targets() {
 
                 # Taint from the PARENT of the opaque segment upward.
                 # The opaque segment itself is a valid fold candidate.
-                stow_sh::__parent_of "$annotated_path"
-                dir="$_dir"
-                while [[ "$dir" != "." && "$dir" != "/" && "$dir" != "$pkg_root" ]]; do
-                    tainted_dirs["$dir"]=1
-                    stow_sh::__parent_of "$dir"
-                    dir="$_dir"
-                done
+                stow_sh::__mark_ancestors "$annotated_path" tainted_dirs
             fi
         fi
     done
@@ -283,15 +232,7 @@ stow_sh::fold_targets() {
     # --- Build ancestor map: for each candidate, record all ancestor dirs ---
     local -A ancestor_dirs
     for candidate in "${candidates[@]}"; do
-        stow_sh::__parent_of "$candidate"
-        dir="$_dir"
-        while [[ "$dir" != "." && "$dir" != "/" && "$dir" != "$pkg_root" ]]; do
-            # Early exit: if already seen, all its ancestors are too
-            [[ -n "${ancestor_dirs[$dir]+set}" ]] && break
-            ancestor_dirs["$dir"]=1
-            stow_sh::__parent_of "$dir"
-            dir="$_dir"
-        done
+        stow_sh::__mark_ancestors "$candidate" ancestor_dirs
     done
 
     # --- Determine foldable directories (bottom-up with filesystem check) ---
@@ -338,20 +279,8 @@ stow_sh::fold_targets() {
     # A foldable dir is a maximal fold point if none of its ancestors are foldable.
     # This gives us the shallowest fold points that absorb the most files.
     local -A fold_points
-    local parent
     for dir in "${!foldable_dirs[@]}"; do
-        stow_sh::__parent_of "$dir"
-        parent="$_dir"
-        local absorbed=false
-        while [[ "$parent" != "." && "$parent" != "/" && "$parent" != "$pkg_root" ]]; do
-            if [[ -n "${foldable_dirs[$parent]+set}" ]]; then
-                absorbed=true
-                break
-            fi
-            stow_sh::__parent_of "$parent"
-            parent="$_dir"
-        done
-        if [[ "$absorbed" == false ]]; then
+        if ! stow_sh::__has_ancestor_in "$dir" foldable_dirs; then
             stow_sh::log debug 3 "Maximal fold point: $dir"
             fold_points["$dir"]=1
         fi
@@ -367,18 +296,7 @@ stow_sh::fold_targets() {
 
     # For each candidate, check if it's covered by a fold point
     for candidate in "${candidates[@]}"; do
-        stow_sh::__parent_of "$candidate"
-        dir="$_dir"
-        local covered=false
-        while [[ "$dir" != "." && "$dir" != "/" && "$dir" != "$pkg_root" ]]; do
-            if [[ -n "${fold_points[$dir]+set}" ]]; then
-                covered=true
-                break
-            fi
-            stow_sh::__parent_of "$dir"
-            dir="$_dir"
-        done
-        if [[ "$covered" == false ]]; then
+        if ! stow_sh::__has_ancestor_in "$candidate" fold_points; then
             stow_sh::log debug 3 "Individual file (not covered by fold): $candidate"
             results+=("$candidate")
         fi
