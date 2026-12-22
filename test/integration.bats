@@ -2587,3 +2587,53 @@ _snapshot() {
     [[ "$output" == *"Conflict: '$TARGET_DIR/tool' is not a directory"* ]]
     [ "$(readlink "$TARGET_DIR/tool")" = "/nowhere" ]
 }
+
+# ============================================================
+# One package under two actions
+# ============================================================
+
+@test "integration: an unstow after a restow of a package frees its paths" {
+    local c="$SOURCE_DIR/c" a="$SOURCE_DIR/a" state flag shape
+    for shape in file fold under foreign; do
+        for state in fresh stowed; do
+            for flag in --no-xdg --no-folding; do
+                rm -rf "$SOURCE_DIR" "$TARGET_DIR" "$TEST_DIR/ext"
+                mkdir -p "$a" "$c/d" "$TARGET_DIR"
+                case "$shape" in
+                    file) echo "c" > "$c/rc"; echo "a" > "$a/rc" ;;
+                    fold) echo "c" > "$c/d/x"; mkdir "$a/d"; echo "a" > "$a/d/x" ;;
+                    # The directory of package c is a file of package a.
+                    under) echo "c" > "$c/d/x"; echo "c" > "$c/d/y##extension"; echo "a" > "$a/d" ;;
+                    foreign)
+                        mkdir -p "$TARGET_DIR/real" "$a/d"
+                        ln -s real "$TARGET_DIR/d"
+                        echo "keep" > "$TARGET_DIR/real/keep"
+                        echo "c" > "$c/d/x"; echo "c" > "$c/d/y##extension"
+                        echo "a" > "$a/d/x"; echo "a" > "$a/d/y##extension"
+                        ;;
+                esac
+                [[ "$state" == fresh ]] \
+                    || "$STOW_SH" -G --no-xdg "$flag" -d "$SOURCE_DIR" -t "$TARGET_DIR" -S c
+
+                run "$STOW_SH" -G --no-xdg "$flag" -d "$SOURCE_DIR" -t "$TARGET_DIR" -R c -D c -S a
+                echo "$shape $state $flag: $output"
+                [ "$status" -eq 0 ]
+                [ -z "$(find -L "$TARGET_DIR" -type f -exec grep -l '^c$' {} +)" ]
+                [ -z "$(find "$TARGET_DIR" -xtype l)" ]
+                [ -n "$(find -L "$TARGET_DIR" -type f -exec grep -l '^a$' {} +)" ]
+            done
+        done
+    done
+}
+
+@test "integration: a released path still belongs to the other package that claims it" {
+    mkdir -p "$SOURCE_DIR"/{a,b,c}/d
+    echo "a" > "$SOURCE_DIR/a/d/x"
+    echo "b" > "$SOURCE_DIR/b/d/x"
+    echo "c" > "$SOURCE_DIR/c/d/y"
+
+    run "$STOW_SH" -G --no-xdg --no-folding -d "$SOURCE_DIR" -t "$TARGET_DIR" -R c b -D c -S a
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"Conflict: both '$SOURCE_DIR/b/d/x' and '$SOURCE_DIR/a/d/x' map to"* ]]
+    [ -z "$(ls -A "$TARGET_DIR")" ]
+}
