@@ -42,6 +42,11 @@ declare -a _stow_sh_stow_packages=()
 declare -a _stow_sh_unstow_targets=()
 declare -a _stow_sh_restow_targets=()
 
+# Names for the reports: "operation:index" of a package in its list → name.
+# setup_paths fills it, because the lists hold canonical paths after it. The
+# path of a package that is a symlink does not end with the package name.
+declare -gA _stow_sh_package_names=()
+
 # --- Getter functions ---
 # Each getter prints the corresponding state variable so callers can
 # use command substitution: val="$(stow_sh::get_force)"
@@ -528,6 +533,7 @@ stow_sh::parse_args() {
 # A target inside the source or a package directory is an error.
 #
 # Usage: stow_sh::setup_paths
+# Sets: _stow_sh_package_names
 stow_sh::setup_paths() {
     stow_sh::log debug 3 "setup_paths() with dir='$_stow_sh_dir' and target='$_stow_sh_target'"
 
@@ -543,7 +549,7 @@ stow_sh::setup_paths() {
     stow_sh::log debug 2 "Using target: $_stow_sh_target"
 
     # Resolve package names to absolute paths
-    local op pkg
+    local op pkg canonical name
     for op in stow unstow restow; do
         stow_sh::__op_array "$op"
         local -n packages="$REPLY"
@@ -554,7 +560,14 @@ stow_sh::setup_paths() {
                 stow_sh::log error "Package '$pkg' not found in source directory '$_stow_sh_source' or is not a directory"
                 exit 1
             fi
-            resolved+=("$(readlink -f "$_stow_sh_source/$pkg")")
+            canonical="$(readlink -f "$_stow_sh_source/$pkg")"
+            # The last component as typed. "." and ".." name no package, so
+            # the directory gives the name.
+            name="${pkg%"${pkg##*[!/]}"}"
+            name="${name##*/}"
+            [[ "$name" == "." || "$name" == ".." || -z "$name" ]] && name="${canonical##*/}"
+            _stow_sh_package_names["$op:${#resolved[@]}"]="$name"
+            resolved+=("$canonical")
         done
         packages=("${resolved[@]}")
     done

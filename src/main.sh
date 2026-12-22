@@ -184,13 +184,14 @@ stow_sh::__resolve_into() {
 # Run one operation on one package. A restow is an unstow followed by a stow.
 # Both target lists are resolved before the filesystem is touched.
 #
-# Usage: stow_sh::__apply_package stow|unstow|restow pkg_dir target_dir
+# Usage: stow_sh::__apply_package stow|unstow|restow pkg_dir target_dir name
+#   name — package name for the reports
 # Returns: 0 on success, 1 on a resolution failure or an unresolved conflict
 stow_sh::__apply_package() {
     local op="$1"
     local pkg_dir="$2"
     local target_dir="$3"
-    local pkg="${pkg_dir##*/}"
+    local pkg="$4"
     local -a unstow_resolved=() stow_resolved=()
 
     stow_sh::log debug 1 "${op^}ing package: $pkg"
@@ -251,15 +252,17 @@ stow_sh::__apply_package() {
 stow_sh::__apply_operations() {
     local target_dir="$1"
     local had_error=false
-    local op pkg_dir
+    local op i key pkg_dir
     local -a packages
 
     stow_sh::begin_pass
     for op in restow unstow stow; do
         mapfile -t packages < <("stow_sh::get_${op}_packages")
-        for pkg_dir in "${packages[@]}"; do
+        for i in "${!packages[@]}"; do
+            pkg_dir="${packages[i]}"
             [[ -z "$pkg_dir" ]] && continue
-            stow_sh::__apply_package "$op" "$pkg_dir" "$target_dir" || had_error=true
+            key="$op:$i"
+            stow_sh::__apply_package "$op" "$pkg_dir" "$target_dir" "${_stow_sh_package_names[$key]}" || had_error=true
         done
     done
 

@@ -2820,3 +2820,30 @@ _snapshot() {
         [ "$(readlink "$TARGET_DIR/x/f")" = "../../dotfiles/pkg/x/f" ]
     done
 }
+
+@test "integration: a symlinked package is reported under its own name" {
+    local op word
+    mkdir -p "$TEST_DIR/out"
+    echo "rc" > "$TEST_DIR/out/.rc"
+    ln -s ../out "$SOURCE_DIR/p"
+
+    for op in -S -R -D; do
+        case "$op" in -S) word=stow ;; -R) word=restow ;; -D) word=unstow ;; esac
+        # A trailing slash is no part of the name.
+        run "$STOW_SH" -G --no-xdg -n -d "$SOURCE_DIR" -t "$TARGET_DIR" "$op" p/
+        [ "$status" -eq 0 ]
+        [[ "$output" == *" $word p (1 targets)"* ]]
+        run "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" "$op" p
+        [ "$status" -eq 0 ]
+        [[ "$output" == *" $word p (1 targets)"* ]]
+        [[ "$output" != *"$word out"* ]]
+    done
+    [ ! -e "$TARGET_DIR/.rc" ]
+}
+
+@test "integration: self-stow is reported under the name of the source directory" {
+    echo "rc" > "$SOURCE_DIR/.rc"
+    run "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR"
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"+ stow dotfiles (1 targets)"* ]]
+}
