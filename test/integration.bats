@@ -2274,3 +2274,37 @@ assert_aborts_unchanged() {
     [ ! -e "$TEST_DIR/pwned" ]
     [ -z "$(ls -A "$TARGET_DIR")" ]
 }
+
+@test "integration: a fold point of a symlinked package is a conflict in each mode" {
+    mkdir -p "$TEST_DIR/ext/app" "$SOURCE_DIR/b/app"
+    echo "a" > "$TEST_DIR/ext/app/shared"
+    echo "b" > "$SOURCE_DIR/b/app/shared"
+    ln -s ../ext "$SOURCE_DIR/a"
+    "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -S a
+    [ -L "$TARGET_DIR/app" ]
+
+    local mode
+    for mode in "" --force --adopt; do
+        run "$STOW_SH" -G --no-xdg --no-folding $mode -d "$SOURCE_DIR" -t "$TARGET_DIR" -S b
+        [ "$status" -eq 1 ]
+        [[ "$output" == *"Conflict: '$TARGET_DIR/app' is a fold point of another package"* ]]
+        [ ! -L "$TEST_DIR/ext/app/shared" ]
+        [ "$(cat "$TEST_DIR/ext/app/shared")" = "a" ]
+        [ "$(cat "$SOURCE_DIR/b/app/shared")" = "b" ]
+    done
+}
+
+@test "integration: a user symlink works beside a symlinked package" {
+    # The second symlink leads to a directory that holds the target
+    mkdir -p "$TEST_DIR/ext/app" "$TEST_DIR/ext-user" "$SOURCE_DIR/b/.config"
+    echo "a" > "$TEST_DIR/ext/app/rc"
+    echo "b" > "$SOURCE_DIR/b/.config/rc"
+    ln -s ../ext "$SOURCE_DIR/a"
+    ln -s .. "$SOURCE_DIR/up"
+    ln -s ../ext-user "$TARGET_DIR/.config"
+
+    run "$STOW_SH" -G --no-xdg --no-folding -d "$SOURCE_DIR" -t "$TARGET_DIR" -S b
+    [ "$status" -eq 0 ]
+    [ "$(cat "$TEST_DIR/ext-user/rc")" = "b" ]
+    [ -L "$TEST_DIR/ext-user/rc" ]
+}

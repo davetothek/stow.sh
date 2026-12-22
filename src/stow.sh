@@ -14,8 +14,8 @@
 # Unstow: for each target, verify the symlink points into the package,
 # remove it, and clean up empty parent directories.
 #
-# Depends on: log.sh, args.sh (is_dry_run, is_force, is_adopt, is_evict, and
-#             the source directory _stow_sh_source),
+# Depends on: log.sh, args.sh (is_dry_run, is_force, is_adopt, is_evict, the
+#             source directory _stow_sh_source, and the package lists),
 #             path.sh (parent, relative paths, ancestor walks, listings),
 #             conditions.sh (check_conditions, sanitize_path, has_annotation),
 #             dotfiles.sh (dotfiles_translate)
@@ -68,6 +68,12 @@ declare -gA _stow_sh_vacated=()
 # does not change in a dry-run pass, so one listing for each directory is
 # enough, and each deletion then lowers the number.
 declare -gA _stow_sh_vacate_left=()
+
+# Canonical directories of the packages that lie outside the stow source
+# directory, because the package is a symlink. __load_outer_packages fills the
+# list one time for each run.
+declare -ga _stow_sh_outer_packages=()
+declare -g _stow_sh_outer_loaded=false
 
 # Start a pass over all packages: forget the claims and the deletions of the
 # pass before it.
@@ -772,6 +778,50 @@ stow_sh::__is_alias_claimed_by_other() {
     stow_sh::__is_claimed_by_other "$1" "${canonical_dir%/}/${2##*/}" "$3" "$4"
 }
 
+# Collect the packages that lie outside the stow source directory: each visible
+# entry of the source directory that is a symlink to a directory, and each
+# package of this run. A directory that holds the target is left out. Every
+# user symlink at the target would lead into it.
+#
+# Usage: stow_sh::__load_outer_packages target_dir
+# Sets: _stow_sh_outer_packages
+stow_sh::__load_outer_packages() {
+    [[ "$_stow_sh_outer_loaded" == false ]] || return 0
+    _stow_sh_outer_loaded=true
+
+    local -a candidates=("${_stow_sh_stow_packages[@]}" "${_stow_sh_unstow_targets[@]}" "${_stow_sh_restow_targets[@]}")
+    local entry
+    stow_sh::__list_dir "$_stow_sh_source"
+    # shellcheck disable=SC2154  # set by __list_dir (path.sh)
+    for entry in "${_stow_sh_entries[@]}"; do
+        [[ -L "$entry" && -d "$entry" && "${entry##*/}" != .* ]] && candidates+=("$entry")
+    done
+    [[ ${#candidates[@]} -gt 0 ]] || return 0
+
+    while IFS= read -r -d '' entry; do
+        stow_sh::__is_within "$entry" "$_stow_sh_source" && continue
+        stow_sh::__is_within "$1" "$entry" && continue
+        _stow_sh_outer_packages+=("$entry")
+    done < <(readlink -z -f -- "${candidates[@]}")
+}
+
+# Check if a path lies in the stow source directory, or in a package of it that
+# is a symlink to another place.
+#
+# Usage: stow_sh::__is_in_source canonical_path target_dir
+# Returns: 0 if the path belongs to the source directory, 1 otherwise
+stow_sh::__is_in_source() {
+    [[ -n "$_stow_sh_source" ]] || return 1
+    stow_sh::__is_within "$1" "$_stow_sh_source" && return 0
+
+    stow_sh::__load_outer_packages "$2"
+    local package
+    for package in "${_stow_sh_outer_packages[@]}"; do
+        stow_sh::__is_within "$1" "$package" && return 0
+    done
+    return 1
+}
+
 # Look for symlinks among the ancestor directories of a link path.
 #
 # A symlink into the package is a fold point from an earlier run. The plan of
@@ -784,12 +834,12 @@ stow_sh::__is_alias_claimed_by_other() {
 #     gitignored file is the usual cause. The fold point must come apart. If
 #     it stays, it serves that file from inside the package.
 #
-# A symlink to another path inside the stow source directory is a fold point of
-# another package. A link below it would land inside that package, so it is a
+# A symlink into another package of the stow source directory is a fold point of
+# that package. A link below it would land inside that package, so it is a
 # conflict, which --force and --adopt do not resolve.
 #
-# A symlink that points outside the source directory (a user's ~/.config →
-# /somewhere) is foreign. It stays, and the link goes through it.
+# A symlink that leads into no package (a user's ~/.config → /somewhere) is
+# foreign. It stays, and the link goes through it.
 #
 # An ancestor that exists and is not a directory is a conflict: a regular file
 # or a dangling symlink cannot hold the link.
@@ -850,7 +900,7 @@ stow_sh::__check_ancestors() {
             elif [[ -n "${_stow_sh_claimed_under[$dir]+set}" ]]; then
                 # A dry-run still sees a fold point that this pass takes apart.
                 _stow_sh_link_void=true
-            elif [[ -n "$_stow_sh_source" ]] && stow_sh::__is_within "$ancestor_target" "$_stow_sh_source"; then
+            elif stow_sh::__is_in_source "$ancestor_target" "$target_dir"; then
                 stow_sh::log error "Conflict: '$dir' is a fold point of another package (-> '$ancestor_target'), so '$link_path' cannot be created below it"
                 return 1
             else

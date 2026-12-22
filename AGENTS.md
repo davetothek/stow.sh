@@ -188,8 +188,10 @@ pass:
 `__check_ancestors` reports two more conflicts, which `--force` and `--adopt`
 do not resolve: an ancestor that is not a directory, and an ancestor symlink
 into another package of the source directory. A link below the second one would
-land inside that package. A user symlink that leads outside the source
-directory is not a conflict, and the link goes through it.
+land inside that package. A package can itself be a symlink out of the source
+directory, so `__load_outer_packages` resolves those packages one time for each
+run. A user symlink that leads into no package is not a conflict, and the link
+goes through it.
 
 The operations run under `||`, where `set -e` has no effect. `__run_op` and the
 `mkdir`/`rmdir` calls therefore check each command, log an error, and return
@@ -433,8 +435,6 @@ State variables use `_stow_sh_` prefix with getter functions (e.g. `stow_sh::get
 4. **No split of another package's fold point**: GNU Stow unfolds it and links
    the files of both packages. Here the run reports a conflict. `--no-folding`
    with both packages in one run opens the fold point.
-5. **A package that is a symlink out of the source directory** resolves to its
-   real path, so its fold points look like user symlinks to other packages.
 
 ## Development Guidelines
 
