@@ -5,20 +5,21 @@
 - Bash 4.4+, GNU coreutils and GNU findutils
 - [bats-core](https://github.com/bats-core/bats-core) for tests
 - [shellcheck](https://www.shellcheck.net/) for linting
-- [shfmt](https://github.com/mvdan/sh) for formatting (configured in `.editorconfig`)
+- [shfmt](https://github.com/mvdan/sh) 3.15.0 for formatting (configured in
+  `.editorconfig`)
 - [commitizen](https://commitizen-tools.github.io/commitizen/) for version bumps
 
-bats, shellcheck and shfmt are declared in `mise.toml`, so with
+bats, shellcheck and shfmt are declared in `mise.toml` (shfmt pinned to the
+version CI installs), so with
 [mise](https://mise.jdx.dev/) installed they are set up with:
 
 ```bash
 mise install
 ```
 
-`make lint` aborts without shellcheck, and `make test` aborts without bats.
-`make lint` skips the format check without shfmt. The pre-commit hook skips a
-target whose tool is missing and prints a warning, so without the tools a
-commit can pass while verifying nothing.
+`make lint` aborts without shellcheck or shfmt, and `make test` aborts without
+bats. The pre-commit hook skips a target whose tool is missing and prints a
+warning, so without the tools a commit can pass while verifying nothing.
 
 ## Development setup
 
@@ -47,14 +48,12 @@ Bypass the pre-commit hook for a work-in-progress commit with
 ## Linting
 
 ```bash
-make lint   # shellcheck (required) + shfmt -d (advisory)
+make lint   # shellcheck + shfmt -d, both required
 make fmt    # apply shfmt formatting in place
 ```
 
-shellcheck must pass clean. `shfmt -d` is advisory, and `make fmt` rewrites
-code in unwanted ways, because `.editorconfig` does not describe the shell
-style to shfmt (see Known Issues in `AGENTS.md`). Review its output before you
-commit any of it.
+`make lint` fails on a shellcheck finding or a shfmt diff. `make fmt` resolves
+the diff.
 
 ## Running tests
 
@@ -122,13 +121,16 @@ bin/stow.sh  →  sets STOW_ROOT  →  exec src/main.sh "$@"
                                           │
                     parse_args → setup_paths → compute_xdg_barriers
                                           │
-                              for each package:
+                  two passes (pre-flight, then apply), each over
+                  restow, unstow, stow — for each package:
                                 load_stowignore
                                 scan_package      (find -type f)
                                 filter_candidates (stowignore + git + regex + glob)
-                                fold_targets      (resolve fold points + individual files)
-                                stow/unstow_package
+                                fold_targets      (stow only)
+                                stow/unstow/restow_package
 ```
+
+`AGENTS.md` describes the pre-flight, folding and stale fold points in detail.
 
 ### Module dependency graph
 
@@ -137,7 +139,7 @@ main.sh
   ├── version.sh    (no deps)
   ├── log.sh        (no deps)
   ├── path.sh       (no deps)
-  ├── args.sh       (→ log.sh)
+  ├── args.sh       (→ log.sh, → path.sh)
   ├── conditions.sh (→ log.sh; loads conditions.d/*.sh + user plugins)
   ├── filter.sh     (→ log.sh, reads args.sh state)
   ├── scan.sh       (→ log.sh)
@@ -151,7 +153,7 @@ main.sh
 
 - Functions: `stow_sh::` namespace prefix
 - Condition predicates: `stow_sh::condition::<type>`
-- State variables: `_stow_sh_` prefix with getter functions
+- State variables: `_stow_sh_` prefix; argument state has getters
 
 ## Commit convention
 
@@ -174,10 +176,10 @@ test(integration): add auto-unfold end-to-end tests
 ## Shell style
 
 - **Linter**: shellcheck (must pass clean; run `make lint`)
-- **Formatter**: shfmt (configured in `.editorconfig`)
+- **Formatter**: shfmt (configured in `.editorconfig`; run `make fmt`)
 - **Indentation**: 4 spaces
 - **Error mode**: `set -euo pipefail` in all entrypoints
-- **Namespace**: all functions use `stow_sh::` prefix
+- **Namespace**: all functions except `main` use the `stow_sh::` prefix
 - **Output**: user-facing output to stdout, log/debug to stderr
 - **Quoting**: always quote variables
 
@@ -187,7 +189,7 @@ test(integration): add auto-unfold end-to-end tests
 
 ```bash
 make release          # clean tree check → hooks → lint → tests → cz bump (changelog + tag)
-git push && git push --tags   # triggers CI release with tarball
+git push && git push --tags   # triggers the release workflow
 ```
 
 Every pull request and every push to `main` runs `make lint` and `make test`

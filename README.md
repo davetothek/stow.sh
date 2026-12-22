@@ -93,7 +93,14 @@ Every change is reported on stdout:
 | `?` | would happen (dry-run) |
 
 Runs are **all-or-nothing**: conflicts are checked up front, and if any are
-found nothing is changed.
+found nothing is changed. Conflicts include:
+
+- an existing file or foreign symlink at a link path (`--force` overwrites it,
+  `--adopt` moves a file into the package; neither removes a real directory)
+- two sources for one link path, from two packages or two true `##` variants
+- a link that would land inside another package's folded directory
+- a parent that is not a directory, or a directory without write permission
+- a link path inside the source directory or a package
 
 ## Compared to GNU Stow
 
@@ -108,6 +115,7 @@ Same model and core flags: `-S`/`-D`/`-R`, `-t`, `-d`, `--adopt`,
 | Per-package ignore file | `.stow-local-ignore` | [`.stowignore`](#stowignore) |
 | Regex (`-i`) / glob (`-I`) ignores | regex only | ✓ |
 | [XDG fold barriers](#xdg-fold-barriers) | – | ✓ |
+| Splitting another package's folded directory | ✓ | – |
 | [Stale fold point](#stale-fold-points) repair | – | ✓ |
 | `-p`/`--compat` | ✓ | – |
 | `.stow-global-ignore` | ✓ | – |
@@ -157,7 +165,8 @@ Output:
 Short flags combine (`-vn`), and a short option takes its value as the next
 word or attached (`-t ~`, `-t/path`).
 
-A package that holds a file with a newline in its path is an error.
+A package that holds a file with a newline in its path is an error, and so is an
+invalid `-i` regex. `-i` and `-I` take one pattern each.
 
 An action applies to the packages that follow it (`vim -D bash` stows `vim` and
 unstows `bash`); packages before any action are stowed. With no package at all,
@@ -174,7 +183,7 @@ Four filters run in order; a path dropped by any of them is not stowed:
 
 ### .stowignore
 
-One glob per line; `#` starts a comment. The file itself is never stowed. A
+One glob per line; lines starting with `#` are comments. The file itself is never stowed. A
 pattern that matches a directory excludes everything below it. The shape of the
 pattern decides what it can match:
 
@@ -266,7 +275,7 @@ when the shell is zsh, and is skipped entirely otherwise.
 | `no` | never | `cache##no` |
 | `extension` | always — keeps a file extension | `script.conf##extension.sh` |
 
-Both ignore case. `os.<name>` matches the `ID` or `NAME` in `/etc/os-release`,
+`os` and `os-like` ignore case. `os.<name>` matches the `ID` or `NAME` in `/etc/os-release`,
 or the kernel name from `uname -s`. `os-like.<name>` matches the `ID` or any
 `ID_LIKE` word. `os.linux` is true together with `os.<distro>`, so use one level
 (kernel, family or distro) for the variants of one file.
@@ -317,12 +326,18 @@ If a fold point meets an existing real directory at the target (say `~/.gnupg`
 with your private keys), stow.sh links the package's entries into it
 individually. Subdirectories missing at the target still fold.
 
+Two packages that ship the same new directory can conflict in one run, since
+each may want to fold it: stow them together with `--no-folding`. Unlike GNU Stow, stow.sh does not split a
+directory that an earlier run folded for another package. That is a conflict,
+and `--force` replaces the fold, dropping the other package's files from the
+target.
+
 ### Stale fold points
 
 A fold is only safe while every file in the directory belongs at the target.
 When a file becomes filtered (newly gitignored, or a new `.stowignore`
-pattern), the next run unfolds the directory and moves that file out of the
-package:
+pattern), the next stow or restow unfolds the directory and moves that file out
+of the package:
 
 ```
 # An earlier run folded ~/.config/app, and the app wrote local.conf through it.
@@ -344,7 +359,9 @@ expects it. Safeguards:
   are indistinguishable); the fold point stays, with a warning.
 
 A fold whose *entire* directory became ignored is found too, by a sweep of the
-package's directories. `--dry-run` shows every unfold and move. This makes
+package's directories. A bare `-D` does not sweep. A `##` file is package
+content whether or not its condition passes, so it never moves. `--dry-run`
+shows every unfold and move. This makes
 `mkdir -p` lines in bootstrap scripts, there only to stop a directory folding,
 unnecessary.
 
