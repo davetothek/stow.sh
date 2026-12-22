@@ -153,7 +153,8 @@ main.sh
 
 - Functions: `stow_sh::` namespace prefix
 - Condition predicates: `stow_sh::condition::<type>`
-- State variables: `_stow_sh_` prefix; argument state has getters
+- State variables: `_stow_sh_` prefix; read them without a fork (predicate or
+  variable, not `$(stow_sh::get_…)`)
 
 ## Commit convention
 

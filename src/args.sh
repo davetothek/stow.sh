@@ -5,9 +5,9 @@
 
 # args.sh — CLI argument parsing, path setup, and getter functions
 #
-# Parses command-line options into internal state variables, resolves
-# source and target directories, and provides getter functions so other
-# modules never access state variables directly.
+# Parses command-line options into internal state variables and resolves the
+# source and target directories. Other modules read a value directly from its
+# state variable, and a flag through its predicate. Neither forks.
 #
 # An action flag (-S/-D/-R) applies to the packages that follow it; packages
 # before the first one are stowed. When the command line names no package,
@@ -48,8 +48,8 @@ declare -a _stow_sh_restow_targets=()
 declare -gA _stow_sh_package_names=()
 
 # --- Getter functions ---
-# Each getter prints the corresponding state variable so callers can
-# use command substitution: val="$(stow_sh::get_force)"
+# Each getter prints the corresponding state variable. They serve callers
+# outside src/, such as the tests: a command substitution forks a subshell.
 
 stow_sh::get_force() { echo "$_stow_sh_force"; }
 stow_sh::get_debug() { echo "$_stow_sh_debug_level"; }

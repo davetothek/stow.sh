@@ -240,7 +240,7 @@ stow_sh::__apply_package() {
 }
 
 # Run every stow/unstow/restow operation once over the resolved package
-# lists. Reads package lists via the args getters and fold barriers from the
+# lists. Reads the package lists of args.sh and the fold barriers from the
 # global _stow_sh_barrier_flags array, so it is self-contained and can be
 # called twice (once for the conflict pre-flight, once to apply).
 #
@@ -252,17 +252,15 @@ stow_sh::__apply_package() {
 stow_sh::__apply_operations() {
     local target_dir="$1"
     local had_error=false
-    local op i key pkg_dir
-    local -a packages
+    local op i key
 
     stow_sh::begin_pass
     for op in restow unstow stow; do
-        mapfile -t packages < <("stow_sh::get_${op}_packages")
-        for i in "${!packages[@]}"; do
-            pkg_dir="${packages[i]}"
-            [[ -z "$pkg_dir" ]] && continue
+        stow_sh::__op_array "$op"
+        local -n pkg_dirs="$REPLY"
+        for i in "${!pkg_dirs[@]}"; do
             key="$op:$i"
-            stow_sh::__apply_package "$op" "$pkg_dir" "$target_dir" "${_stow_sh_package_names[$key]}" || had_error=true
+            stow_sh::__apply_package "$op" "${pkg_dirs[i]}" "$target_dir" "${_stow_sh_package_names[$key]}" || had_error=true
         done
     done
 
@@ -273,15 +271,13 @@ stow_sh::__apply_operations() {
 # Top-level entry point: parse → setup → resolve → stow/unstow/restow.
 main() {
     stow_sh::parse_args "$@"
-    stow_sh::log_setup "$(stow_sh::get_color_mode)" "$_stow_sh_debug_level"
+    stow_sh::log_setup "$_stow_sh_color_mode" "$_stow_sh_debug_level"
     stow_sh::log debug 3 "Raw args: $*"
 
     stow_sh::log debug 2 "Setting up paths..."
     stow_sh::setup_paths
 
-    local source_dir target_dir
-    source_dir="$(stow_sh::get_source)"
-    target_dir="$(stow_sh::get_target)"
+    local target_dir="$_stow_sh_target"
 
     # Compute XDG fold barriers relative to the target directory. Global so
     # __apply_operations can pass them to resolve_package by name (nameref).
@@ -300,18 +296,8 @@ main() {
         fi
     fi
 
-    # Count non-empty package names across all operations
-    local -a all_packages
-    mapfile -t all_packages < <(
-        stow_sh::get_stow_packages
-        stow_sh::get_unstow_packages
-        stow_sh::get_restow_packages
-    )
-    local total=0 _p
-    for _p in "${all_packages[@]}"; do
-        [[ -n "$_p" ]] && total=$((total + 1))
-    done
-    if [[ "$total" -eq 0 ]]; then
+    # setup_paths leaves no empty name in the package lists.
+    if [[ $((${#_stow_sh_stow_packages[@]} + ${#_stow_sh_unstow_targets[@]} + ${#_stow_sh_restow_targets[@]})) -eq 0 ]]; then
         stow_sh::log error "No stow targets provided."
         stow_sh::usage 1
     fi

@@ -2974,3 +2974,22 @@ _snapshot() {
     [ ! -L "$TARGET_DIR/d" ]
     [ -f "$SOURCE_DIR/pkg/d/g" ]
 }
+
+@test "integration: a run reads the argument state without a getter" {
+    local root="$TEST_DIR/root" name
+    mkdir -p "$root" "$SOURCE_DIR/a" "$SOURCE_DIR/b" "$SOURCE_DIR/c"
+    cp -r "$BATS_TEST_DIRNAME/../bin" "$BATS_TEST_DIRNAME/../src" "$BATS_TEST_DIRNAME/../conditions.d" "$root/"
+    # Each getter of the copy leaves a mark, then runs.
+    while IFS= read -r name; do
+        sed -i "s|^$name() { |&echo $name >> '$TEST_DIR/calls'; |" "$root/src/args.sh"
+    done < <(grep -o '^stow_sh::get_[a-z_]*' "$root/src/args.sh")
+    [ "$(grep -c "$TEST_DIR/calls" "$root/src/args.sh")" -gt 5 ]
+    for name in a b c; do echo "$name" > "$SOURCE_DIR/$name/$name"; done
+
+    "$root/bin/stow.sh" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -S a b
+    run "$root/bin/stow.sh" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -S c -D a -R b
+    [ "$status" -eq 0 ]
+    [ ! -e "$TARGET_DIR/a" ]
+    [ "$(cat "$TARGET_DIR/b" "$TARGET_DIR/c")" = $'b\nc' ]
+    [ ! -e "$TEST_DIR/calls" ]
+}
