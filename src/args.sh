@@ -358,7 +358,7 @@ stow_sh::parse_args() {
                 ;;
             -G | --no-git)
                 _stow_sh_git_mode=false
-                flag_seen[no-git]=1
+                flag_seen['no-git']=1
                 stow_sh::log debug 2 "Explicitly disabled git mode"
                 shift
                 ;;
@@ -384,7 +384,7 @@ stow_sh::parse_args() {
                 ;;
             --no-evict)
                 _stow_sh_evict=false
-                flag_seen[no-evict]=1
+                flag_seen['no-evict']=1
                 stow_sh::log debug 2 "Disabled evict mode"
                 shift
                 ;;
@@ -431,8 +431,8 @@ stow_sh::parse_args() {
         stow_sh::log error "--force and --adopt are mutually exclusive"
         exit 1
     fi
-    stow_sh::__reject_both "${flag_seen[git]:-}" "${flag_seen[no-git]:-}" "-g/--git and -G/--no-git"
-    stow_sh::__reject_both "${flag_seen[evict]:-}" "${flag_seen[no-evict]:-}" "--evict and --no-evict"
+    stow_sh::__reject_both "${flag_seen[git]:-}" "${flag_seen['no-git']:-}" "-g/--git and -G/--no-git"
+    stow_sh::__reject_both "${flag_seen[evict]:-}" "${flag_seen['no-evict']:-}" "--evict and --no-evict"
 
     # Git mode is "auto" when neither -g nor -G is given. An explicit -g
     # requires a work tree.
