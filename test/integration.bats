@@ -1786,8 +1786,8 @@ EOF
 }
 
 @test "integration: a prefix-named sibling package keeps its fold point" {
-    # "vim" is a string prefix of "vim-extra". The fold point of vim-extra is
-    # foreign to vim, so vim must not unfold it or evict its files.
+    # "vim" is a string prefix of "vim-extra". The fold point belongs to
+    # vim-extra, so vim must not unfold it, evict its files, or write below it.
     mkdir -p "$SOURCE_DIR/vim-extra/.config/app" "$SOURCE_DIR/vim/.config/app/sub"
     echo "x" > "$SOURCE_DIR/vim-extra/.config/app/x.conf"
     echo "y" > "$SOURCE_DIR/vim/.config/app/sub/y.conf"
@@ -1801,13 +1801,14 @@ EOF
     [ -L "$TARGET_DIR/.config/app" ]
 
     run "$STOW_SH" -d "$SOURCE_DIR" -t "$TARGET_DIR" -S vim
-    [ "$status" -eq 0 ]
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"Conflict: '$TARGET_DIR/.config/app' is a fold point of another package"* ]]
     [[ "$output" != *"unfold"* ]]
     [[ "$output" != *"evict"* ]]
 
     [ "$(readlink -f "$TARGET_DIR/.config/app")" = "$(readlink -f "$SOURCE_DIR/vim-extra/.config/app")" ]
     [ -f "$SOURCE_DIR/vim-extra/.config/app/x.conf" ]
-    [ "$(cat "$TARGET_DIR/.config/app/sub/y.conf")" = "y" ]
+    [ ! -e "$SOURCE_DIR/vim-extra/.config/app/sub" ]
 }
 
 # ============================================================
@@ -1840,4 +1841,49 @@ EOF
     [ ! -L "$TARGET_DIR/.aaa" ]
     [ "$(readlink "$TARGET_DIR/app")" = "$TEST_DIR/unmounted" ]
     [ ! -e "$TEST_DIR/unmounted" ]
+}
+
+@test "integration: a fold point of another package is a conflict in each mode" {
+    mkdir -p "$SOURCE_DIR/other/app" "$SOURCE_DIR/pkg/app"
+    echo "theirs" > "$SOURCE_DIR/other/app/x"
+    echo "ours" > "$SOURCE_DIR/pkg/.aaa"
+    echo "ours" > "$SOURCE_DIR/pkg/app/x"
+    echo "ours" > "$SOURCE_DIR/pkg/app/y"
+    echo "ours" > "$SOURCE_DIR/pkg/app/z##no"
+    "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -S other
+    [ -L "$TARGET_DIR/app" ]
+
+    local mode
+    for mode in "" --force --adopt; do
+        run "$STOW_SH" -G --no-xdg $mode -d "$SOURCE_DIR" -t "$TARGET_DIR" -S pkg
+        [ "$status" -eq 1 ]
+        [[ "$output" == *"Conflict: '$TARGET_DIR/app' is a fold point of another package"* ]]
+        [ ! -L "$TARGET_DIR/.aaa" ]
+        [ "$(ls "$SOURCE_DIR/other/app")" = "x" ]
+        [ "$(cat "$SOURCE_DIR/other/app/x")" = "theirs" ]
+        [ "$(cat "$SOURCE_DIR/pkg/app/x")" = "ours" ]
+    done
+}
+
+@test "integration: a user symlink that leads into another package is a conflict" {
+    mkdir -p "$SOURCE_DIR/other/app" "$SOURCE_DIR/pkg/alias"
+    echo "theirs" > "$SOURCE_DIR/other/app/x"
+    echo "ours" > "$SOURCE_DIR/pkg/alias/y"
+    ln -s "$TARGET_DIR/app" "$TARGET_DIR/alias"
+    "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -S other
+
+    run "$STOW_SH" -G --no-xdg --no-folding -d "$SOURCE_DIR" -t "$TARGET_DIR" -S pkg
+    [ "$status" -eq 1 ]
+    [ "$(ls "$SOURCE_DIR/other/app")" = "x" ]
+}
+
+@test "integration: a user symlink to a directory outside the source stays usable" {
+    mkdir -p "$SOURCE_DIR/pkg/.config" "$TEST_DIR/elsewhere"
+    echo "x" > "$SOURCE_DIR/pkg/.config/x"
+    ln -s "$TEST_DIR/elsewhere" "$TARGET_DIR/.config"
+
+    run "$STOW_SH" -G --no-xdg --no-folding -d "$SOURCE_DIR" -t "$TARGET_DIR" -S pkg
+    [ "$status" -eq 0 ]
+    [ -L "$TARGET_DIR/.config" ]
+    [ "$(cat "$TEST_DIR/elsewhere/x")" = "x" ]
 }

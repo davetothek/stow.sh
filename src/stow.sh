@@ -14,7 +14,8 @@
 # Unstow: for each target, verify the symlink points into the package,
 # remove it, and clean up empty parent directories.
 #
-# Depends on: log.sh, args.sh (is_dry_run, is_force, is_adopt, is_evict),
+# Depends on: log.sh, args.sh (is_dry_run, is_force, is_adopt, is_evict, and
+#             the source directory _stow_sh_source),
 #             path.sh (parent, relative paths, ancestor walks, listings),
 #             conditions.sh (check_conditions, sanitize_path, has_annotation),
 #             dotfiles.sh (dotfiles_translate)
@@ -553,8 +554,12 @@ stow_sh::__each_child() {
 #     gitignored file is the usual cause. The fold point must come apart. If
 #     it stays, it serves that file from inside the package.
 #
-# A symlink that points anywhere else (a user's ~/.config → /somewhere, or a
-# fold point of another package) is foreign, and stays.
+# A symlink to another path inside the stow source directory is a fold point of
+# another package. A link below it would land inside that package, so it is a
+# conflict, which --force and --adopt do not resolve.
+#
+# A symlink that points outside the source directory (a user's ~/.config →
+# /somewhere) is foreign. It stays, and the link goes through it.
 #
 # An ancestor that exists and is not a directory is a conflict: a regular file
 # or a dangling symlink cannot hold the link.
@@ -599,6 +604,9 @@ stow_sh::__check_ancestors() {
                     return 2
                 fi
                 _stow_sh_ancestor_unfolded=true
+            elif [[ -n "$_stow_sh_source" ]] && stow_sh::__is_within "$ancestor_target" "$_stow_sh_source"; then
+                stow_sh::log error "Conflict: '$dir' is a fold point of another package (-> '$ancestor_target'), so '$link_path' cannot be created below it"
+                return 1
             else
                 _stow_sh_ancestor_foreign=true
             fi

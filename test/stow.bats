@@ -1117,7 +1117,7 @@ teardown() {
     [ "$status" -eq 0 ]
 }
 
-@test "stow_package treats a fold point of a prefix-named sibling package as foreign" {
+@test "stow_package reports a conflict for a fold point of a prefix-named sibling package" {
     # "mypkg" is a string prefix of "mypkg-extra", but not its parent
     local sibling="$TEST_DIR/source/mypkg-extra"
     mkdir -p "$sibling/app" "$PKG_DIR/app"
@@ -1126,16 +1126,18 @@ teardown() {
     echo "ours" > "$PKG_DIR/app/y.conf"
     git -C "$TEST_DIR/source" add .
     ln -s "../source/mypkg-extra/app" "$TARGET_DIR/app"
+    _stow_sh_source="$TEST_DIR/source"
 
     run stow_sh::stow_package "$PKG_DIR" "$TARGET_DIR" "app/y.conf"
-    [ "$status" -eq 0 ]
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"Conflict: '$TARGET_DIR/app' is a fold point of another package"* ]]
     [[ "$output" != *"unfold"* ]]
     [[ "$output" != *"evict"* ]]
 
     # The fold point and the content of the other package stay
     [ "$(readlink "$TARGET_DIR/app")" = "../source/mypkg-extra/app" ]
     [ -f "$sibling/app/x.conf" ] && [ ! -L "$sibling/app/x.conf" ]
-    [ "$(cat "$TARGET_DIR/app/y.conf")" = "ours" ]
+    [ ! -e "$sibling/app/y.conf" ] && [ ! -L "$sibling/app/y.conf" ]
 }
 
 @test "stow_package reports a conflict below a prefix-named sibling's fold point" {
