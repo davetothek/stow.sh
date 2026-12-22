@@ -926,9 +926,10 @@ stow_sh::__remove_link() {
     [[ $rc -ne 0 ]] && return 1
 
     # Clean up empty parent directories. link_path is "$target_dir/...", so
-    # the textual walk always meets target_dir.
+    # the textual walk always meets target_dir. A symlink among the parents
+    # belongs to the user and stays, with everything above it.
     local dir="$link_dir"
-    while [[ "$dir" != "$target_dir" && "$dir" != "/" ]] && stow_sh::__is_dir_empty "$dir"; do
+    while [[ "$dir" != "$target_dir" && "$dir" != "/" && ! -L "$dir" ]] && stow_sh::__is_dir_empty "$dir"; do
         stow_sh::log debug 2 "Removing empty directory: '$dir'"
         if ! rmdir "$dir"; then
             stow_sh::log error "Cannot remove empty directory: '$dir'"

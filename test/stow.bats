@@ -1356,3 +1356,17 @@ teardown() {
     [[ "$output" == *"Refusing to force-remove '$TARGET_DIR/.config/rc': resolves outside target"* ]]
     [ "$(readlink "$TEST_DIR/elsewhere/rc")" = "/nowhere" ]
 }
+
+@test "unstow_package stops the parent cleanup at a symlink" {
+    mkdir -p "$PKG_DIR/.config/app" "$TEST_DIR/elsewhere"
+    echo "x" > "$PKG_DIR/.config/app/rc"
+    ln -s "$TEST_DIR/elsewhere" "$TARGET_DIR/.config"
+    stow_sh::stow_package "$PKG_DIR" "$TARGET_DIR" ".config/app/rc"
+
+    run stow_sh::unstow_package "$PKG_DIR" "$TARGET_DIR" ".config/app/rc"
+    [ "$status" -eq 0 ]
+    [[ "$output" != *"rmdir"* ]]
+    [ -L "$TARGET_DIR/.config" ]
+    [ -d "$TEST_DIR/elsewhere" ]
+    [ ! -e "$TEST_DIR/elsewhere/app" ]
+}
