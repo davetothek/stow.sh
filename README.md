@@ -153,6 +153,10 @@ Output:
   -h, --help / --version
 ```
 
+An action applies to the packages that follow it (`vim -D bash` stows `vim` and
+unstows `bash`); packages before any action are stowed. With no package at all,
+the last action (default stow) covers every package.
+
 ## Ignoring files
 
 Four filters run in order; a path dropped by any of them is not stowed:

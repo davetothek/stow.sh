@@ -9,8 +9,9 @@
 # source and target directories, and provides getter functions so other
 # modules never access state variables directly.
 #
-# When no -S/-D/-R packages are given, auto-discovers subdirectories of
-# the source directory. If none are found, falls back to self-stow mode
+# An action flag (-S/-D/-R) applies to the packages that follow it; packages
+# before the first one are stowed. When the command line names no package,
+# auto-discovers subdirectories of the source directory. If none are found, falls back to self-stow mode
 # (treating the source directory itself as the package).
 #
 # Depends on: log.sh (which also owns the verbosity level)
@@ -90,8 +91,10 @@ Usage:
   stow.sh -R PACKAGE ... [-t TARGET] [-d SOURCE]
 
 A PACKAGE is a subdirectory of the source directory containing files to
-symlink. If no packages are given, all subdirectories of the source
-directory are stowed (or the source itself if it has no subdirectories).
+symlink. An action applies to the packages that follow it; packages before
+any action are stowed. If no packages are given, the last action (default
+stow) covers all subdirectories of the source directory (or the source
+itself if it has no subdirectories).
 
 Actions:
   -S, --stow PACKAGE ...    Create symlinks for the given package(s)
@@ -180,6 +183,20 @@ stow_sh::__op_array() {
     esac
 }
 
+# Append packages to the list of an operation.
+#
+# Usage: stow_sh::__add_packages stow|unstow|restow [package ...]
+stow_sh::__add_packages() {
+    local op="$1" pkg
+    shift
+    stow_sh::__op_array "$op"
+    local -n _packages="$REPLY"
+    for pkg in "$@"; do
+        _packages+=("$pkg")
+        stow_sh::log debug 2 "Added $op target: $pkg"
+    done
+}
+
 # Append the leading non-option arguments to the named array.
 #
 # Usage: stow_sh::__collect_values array_name label [arg ...]
@@ -243,16 +260,17 @@ stow_sh::__resolve_source() {
 # Parse command-line arguments into module state.
 #
 # Handles short-flag expansion (e.g. -vvn → -v -v -n), long options,
-# multi-value flags (-S pkg1 pkg2), positional packages, and auto-detection
-# of git mode.
-# After parsing, discovers default stow packages if none were given.
+# multi-value flags (-i pat1 pat2), and auto-detection of git mode. Every
+# package argument joins the list of the current action, which is stow until
+# an -S/-D/-R flag sets another. After parsing, discovers packages for the
+# current action if none are given.
 #
 # Usage: stow_sh::parse_args "$@"
 stow_sh::parse_args() {
     stow_sh::log debug 3 "parse_args() invoked with args: $*"
-    local -A explicit_ops=()  # keyed by operation name
+    local -A explicit_ops=()  # operation name → action flag as typed
     local -A flag_seen=()     # keyed by flag, for the exclusivity checks
-    local -a positional=()
+    local current_op=stow
     local -a expanded_short_opts
     local i op
 
@@ -360,15 +378,12 @@ stow_sh::parse_args() {
                 ;;
             -S | --stow | -D | --delete | -R | --restow)
                 case "$1" in
-                    -S | --stow) op=stow ;;
-                    -D | --delete) op=unstow ;;
-                    *) op=restow ;;
+                    -S | --stow) current_op=stow ;;
+                    -D | --delete) current_op=unstow ;;
+                    *) current_op=restow ;;
                 esac
-                explicit_ops[$op]=1
+                explicit_ops[$current_op]="$1"
                 shift
-                stow_sh::__op_array "$op"
-                stow_sh::__collect_values "$REPLY" "$op target" "$@"
-                shift "$REPLY"
                 ;;
             --adopt)
                 _stow_sh_adopt=true
@@ -411,7 +426,7 @@ stow_sh::parse_args() {
                 ;;
             --)
                 shift
-                positional+=("$@")
+                stow_sh::__add_packages "$current_op" "$@"
                 break
                 ;;
             -*)
@@ -419,7 +434,7 @@ stow_sh::parse_args() {
                 stow_sh::usage 1
                 ;;
             *)
-                positional+=("$1")
+                stow_sh::__add_packages "$current_op" "$1"
                 shift
                 ;;
         esac
@@ -451,31 +466,25 @@ stow_sh::parse_args() {
         stow_sh::log debug 2 "Git-aware mode enabled"
     fi
 
-    # Positional arguments are stow packages
-    local pkg
-    for pkg in "${positional[@]}"; do
-        _stow_sh_stow_packages+=("$pkg")
-        stow_sh::log debug 2 "Added positional stow target: $pkg"
-    done
-
-    # Auto-discover packages when no package arguments are given.
-    # This applies to bare invocation (no flags) AND to -S/-D/-R without
-    # package arguments. In all cases we scan for subdirectories first,
-    # falling back to self-stow/unstow/restow (".") only when none exist.
-    local discovery_mode="" package_count=0
+    # An action flag needs a package of its own once the command line names
+    # any package. Without packages, discovery covers the current action.
+    local package_count=0 empty_flag=""
     for op in stow unstow restow; do
         stow_sh::__op_array "$op"
         local -n op_packages="$REPLY"
         package_count=$((package_count + ${#op_packages[@]}))
-        if [[ -z "$discovery_mode" && -n "${explicit_ops[$op]:-}" && ${#op_packages[@]} -eq 0 ]]; then
-            discovery_mode="$op"
+        if [[ -n "${explicit_ops[$op]:-}" && ${#op_packages[@]} -eq 0 ]]; then
+            empty_flag="${explicit_ops[$op]}"
         fi
     done
-    if [[ -z "$discovery_mode" && $package_count -eq 0 ]]; then
-        discovery_mode="stow"
+    if [[ $package_count -gt 0 && -n "$empty_flag" ]]; then
+        stow_sh::log error "No package follows $empty_flag (an action applies to the packages after it)"
+        exit 1
     fi
 
-    if [[ -n "$discovery_mode" ]]; then
+    # Auto-discover when the command line names no package: scan for
+    # subdirectories, falling back to the source itself (".") when none exist.
+    if [[ $package_count -eq 0 ]]; then
         stow_sh::__resolve_source
         stow_sh::log debug 1 "No packages specified — discovering subdirs in $_stow_sh_source"
 
@@ -497,9 +506,7 @@ stow_sh::parse_args() {
             stow_sh::log debug 1 "No subdirectories found — using self-stow/unstow mode (.)"
         fi
 
-        stow_sh::__op_array "$discovery_mode"
-        local -n discovery_packages="$REPLY"
-        discovery_packages+=("${discovered[@]}")
+        stow_sh::__add_packages "$current_op" "${discovered[@]}"
     fi
 }
 

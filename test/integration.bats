@@ -1750,6 +1750,28 @@ EOF
     [ -L "$TARGET_DIR/.bashrc" ]
 }
 
+@test "integration: an action flag apart from its package acts on that package only" {
+    mkdir -p "$SOURCE_DIR/vim" "$SOURCE_DIR/bash"
+    echo "v" > "$SOURCE_DIR/vim/.vimrc"
+    echo "b" > "$SOURCE_DIR/bash/.bashrc"
+    local -a base=("$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR")
+
+    local args
+    for args in "vim -D" "-Dv vim" "-D -- vim"; do
+        "${base[@]}" -S vim bash
+        # shellcheck disable=SC2086
+        run "${base[@]}" $args
+        [ -L "$TARGET_DIR/.bashrc" ]
+        if [[ "$args" == "vim -D" ]]; then
+            [ "$status" -eq 1 ]
+            [ -L "$TARGET_DIR/.vimrc" ]
+        else
+            [ "$status" -eq 0 ]
+            [ ! -e "$TARGET_DIR/.vimrc" ]
+        fi
+    done
+}
+
 @test "integration: a missing option value is a clean error" {
     run "$STOW_SH" -G -d
     [ "$status" -eq 1 ]

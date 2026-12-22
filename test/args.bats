@@ -395,6 +395,50 @@ parse_no_git() {
     [[ "${_stow_sh_stow_packages[*]}" == "vim -odd" ]]
 }
 
+# --- Action flags apply to the packages that follow ---
+
+# Print the three package lists as "stow|unstow|restow".
+ops() {
+    echo "${_stow_sh_stow_packages[*]}|${_stow_sh_unstow_targets[*]}|${_stow_sh_restow_targets[*]}"
+}
+
+@test "parse_args: an option between an action flag and its package keeps the action" {
+    parse_no_git -Dv vim
+    [[ "$(ops)" == "|vim|" ]]
+}
+
+@test "parse_args: arguments after -- belong to the current action" {
+    parse_no_git -D -- vim
+    [[ "$(ops)" == "|vim|" ]]
+}
+
+@test "parse_args: an action covers packages after intervening options" {
+    parse_no_git -D vim -n bash
+    [[ "$(ops)" == "|vim bash|" ]]
+    stow_sh::is_dry_run
+}
+
+@test "parse_args: packages before the first action flag are stowed" {
+    parse_no_git vim -D bash -R zsh
+    [[ "$(ops)" == "vim|bash|zsh" ]]
+}
+
+@test "parse_args: an action flag without a package is an error" {
+    local args
+    for args in "vim -D" "-D vim -R" "-S -D vim"; do
+        # shellcheck disable=SC2086
+        run parse_no_git $args
+        [[ "$status" -eq 1 ]]
+        [[ "$output" == *"[ERR] No package follows"* ]]
+    done
+}
+
+@test "parse_args: auto-discovery applies to the last action flag" {
+    mkdir "$BATS_TEST_TMPDIR/vim"
+    parse_no_git -d "$BATS_TEST_TMPDIR" -S -D
+    [[ "$(ops)" == "|vim|" ]]
+}
+
 # --- Parse-time debug output ---
 
 @test "parse_args: -v flags enable later parse-time debug lines" {
