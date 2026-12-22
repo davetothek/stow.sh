@@ -35,17 +35,17 @@ stow_sh::log_setup() {
     _stow_sh_debug_level="${2:-0}"
     case "$mode" in
         always) _stow_sh_use_color=true ;;
-        auto)   if stow_sh::__supports_color; then _stow_sh_use_color=true; fi ;;
-        never)  _stow_sh_use_color=false ;;
+        auto) if stow_sh::__supports_color; then _stow_sh_use_color=true; fi ;;
+        never) _stow_sh_use_color=false ;;
     esac
 }
 
 # ANSI color codes for each log level.
 _stow_sh__c_reset="\033[0m"
-_stow_sh__c_debug="\033[36m"  # cyan
-_stow_sh__c_info="\033[32m"   # green
-_stow_sh__c_warn="\033[33m"   # yellow
-_stow_sh__c_error="\033[31m"  # red
+_stow_sh__c_debug="\033[36m" # cyan
+_stow_sh__c_info="\033[32m"  # green
+_stow_sh__c_warn="\033[33m"  # yellow
+_stow_sh__c_error="\033[31m" # red
 
 # Emit a log message to stderr.
 #
@@ -63,7 +63,7 @@ stow_sh::log() {
     if [[ "$level" == "debug" ]]; then
         debug="$1"
         shift
-        if ((debug > _stow_sh_debug_level)); then   return; fi
+        if ((debug > _stow_sh_debug_level)); then return; fi
     fi
 
     local message="$*"
@@ -74,20 +74,20 @@ stow_sh::log() {
         debug)
             prefix="[DEB]"
             color="$_stow_sh__c_debug"
-        ;;
+            ;;
         info)
             prefix="[INF]"
             color="$_stow_sh__c_info"
-        ;;
+            ;;
         warn)
             prefix="[WAR]"
             color="$_stow_sh__c_warn"
-        ;;
+            ;;
         error)
             prefix="[ERR]"
             color="$_stow_sh__c_error"
-        ;;
-        *)     prefix="[LOG]" ;;
+            ;;
+        *) prefix="[LOG]" ;;
     esac
 
     if [[ "$_stow_sh_use_color" == true ]]; then
@@ -117,7 +117,7 @@ stow_sh::report() {
     local color=""
     if [[ "$_stow_sh_use_color" == true ]]; then
         case "$symbol" in
-            +) color="$_stow_sh__c_info" ;;   # green
+            +) color="$_stow_sh__c_info" ;;    # green
             -) color="$_stow_sh__c_error" ;;   # red
             '~') color="$_stow_sh__c_debug" ;; # cyan
             '?') color="$_stow_sh__c_warn" ;;  # yellow

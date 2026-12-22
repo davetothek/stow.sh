@@ -174,7 +174,7 @@ stow_sh::fold_targets() {
         # shellcheck disable=SC2154  # set by __parent_of (path.sh)
         dir="$_stow_sh_parent"
         if [[ "$dir" != "." ]]; then
-            dir_child_count["$dir"]=$(( ${dir_child_count[$dir]:-0} + 1 ))
+            dir_child_count["$dir"]=$((${dir_child_count[$dir]:-0} + 1))
         fi
     done
 
@@ -202,7 +202,7 @@ stow_sh::fold_targets() {
             IFS='/' read -r -a segs <<< "$candidate"
             local deepest_idx=-1
             local i
-            for (( i = ${#segs[@]} - 1; i >= 0; i-- )); do
+            for ((i = ${#segs[@]} - 1; i >= 0; i--)); do
                 if [[ "${segs[i]}" == *"##"* ]] || { [[ "$_dotfiles_fold" == true ]] && [[ "${segs[i]}" == dot-* ]]; }; then
                     deepest_idx=$i
                     break
@@ -212,7 +212,7 @@ stow_sh::fold_targets() {
             if [[ $deepest_idx -ge 0 ]]; then
                 # Reconstruct path up to the deepest annotated segment
                 local annotated_path=""
-                for (( i = 0; i <= deepest_idx; i++ )); do
+                for ((i = 0; i <= deepest_idx; i++)); do
                     if [[ -n "$annotated_path" ]]; then
                         annotated_path+="/${segs[i]}"
                     else
@@ -254,7 +254,7 @@ stow_sh::fold_targets() {
     done | sort -t$'\t' -k1,1rn | cut -f2)
 
     local -A foldable_dirs
-    local -A covered_dirs  # dirs whose entire subtree is accounted for
+    local -A covered_dirs # dirs whose entire subtree is accounted for
     for dir in "${sorted_dirs[@]}"; do
         if [[ -n "${tainted_dirs[$dir]+set}" ]]; then
             stow_sh::log debug 3 "Dir '$dir' is tainted — not foldable"

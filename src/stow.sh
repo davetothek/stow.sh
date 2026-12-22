@@ -476,7 +476,9 @@ stow_sh::__unfold_stale() {
     # pass keeps it. Act one time for each pass, and repeat the outcome.
     if [[ -n "${_stow_sh_unfolded_folds[$fold_link]+set}" ]]; then
         case "${_stow_sh_unfolded_folds[$fold_link]}" in
-            kept) _stow_sh_fold_kept=true; return 0 ;;
+            kept)
+                _stow_sh_fold_kept=true; return 0
+                ;;
             error) return 1 ;;
             *) return 0 ;;
         esac
@@ -827,7 +829,7 @@ stow_sh::__check_ancestors() {
     # shellcheck disable=SC2154  # set by __parent_of (path.sh)
     dir="$_stow_sh_parent"
     while [[ "$dir" != "$target_dir" && "$dir" != "/" ]]; do
-        if [[ ! -d "$dir" && ( -e "$dir" || -L "$dir" ) ]]; then
+        if [[ ! -d "$dir" && (-e "$dir" || -L "$dir") ]]; then
             stow_sh::log error "Conflict: '$dir' is not a directory, so '$link_path' cannot be created below it"
             return 1
         fi
@@ -1033,8 +1035,8 @@ stow_sh::__create_link() {
     # child directory that does not exist at the target becomes a directory
     # symlink (fold). One that does exist unfolds in turn. A dry-run does not
     # see a directory that this pass creates, but the claims hold it.
-    if [[ -d "$source_path" ]] && { [[ -n "${_stow_sh_claimed_under[$claim_path]+set}" ]] ||
-        [[ "$_stow_sh_link_void" == false && -d "$link_path" && ! -L "$link_path" ]]; }; then
+    if [[ -d "$source_path" ]] && { [[ -n "${_stow_sh_claimed_under[$claim_path]+set}" ]] \
+        || [[ "$_stow_sh_link_void" == false && -d "$link_path" && ! -L "$link_path" ]]; }; then
         stow_sh::log debug 1 "Auto-unfolding: '$link_path' is a real directory, linking children"
         stow_sh::__each_child stow_sh::__create_link "$source_path" "$link_path" "$pkg_dir" "$target_dir"
         return
@@ -1140,8 +1142,8 @@ stow_sh::__remove_covering_fold() {
             # The ancestor covers this file if its resolved target is a
             # prefix of the file's source (both canonical), or if it is
             # another variant of the same directory.
-            if [[ "$canonical_source" == "$ancestor_target"/* ]] ||
-                stow_sh::__is_own_link "$ancestor_target" "$dir" "$pkg_dir" "$target_dir"; then
+            if [[ "$canonical_source" == "$ancestor_target"/* ]] \
+                || stow_sh::__is_own_link "$ancestor_target" "$dir" "$pkg_dir" "$target_dir"; then
                 _stow_sh_handled_ancestors["$dir"]=1
                 # The sweep of a restow decided on this fold point: it keeps
                 # it, or a dry-run still sees one that comes apart.
@@ -1214,8 +1216,8 @@ stow_sh::__remove_link() {
         local actual_target canonical_source
         actual_target="$(readlink -f "$link_path")"
         canonical_source="$(readlink -f "$expected_source")"
-        if [[ "$actual_target" != "$canonical_source" ]] &&
-            ! stow_sh::__is_own_link "$actual_target" "$link_path" "$pkg_dir" "$target_dir"; then
+        if [[ "$actual_target" != "$canonical_source" ]] \
+            && ! stow_sh::__is_own_link "$actual_target" "$link_path" "$pkg_dir" "$target_dir"; then
             stow_sh::__is_alias_claimed_by_other "$expected_source" "$link_path" "$pkg_dir" "$target_dir" && return 0
             stow_sh::log error "Cannot unstow: '$link_path' points to '$actual_target', not '$canonical_source'"
             return 1

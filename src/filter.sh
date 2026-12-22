@@ -17,7 +17,7 @@
 # Depends on: log.sh, args.sh (state variables _stow_sh_ignore,
 #             _stow_sh_ignore_glob, _stow_sh_git_mode)
 
-shopt -s globstar extglob 2> /dev/null  # enable ** and extglob support
+shopt -s globstar extglob 2> /dev/null # enable ** and extglob support
 
 # The -i/-I pattern arrays belong to args.sh; default them for standalone use.
 # A plain assignment keeps them global when a function sources this file.

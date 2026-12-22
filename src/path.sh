@@ -62,7 +62,7 @@ stow_sh::__relpath() {
 # Usage: stow_sh::__is_within path dir
 # Returns: 0 if path is dir or below dir, 1 otherwise
 stow_sh::__is_within() {
-    [[ -n "$2" && ( "$1" == "$2" || "$1" == "${2%/}"/* ) ]]
+    [[ -n "$2" && ("$1" == "$2" || "$1" == "${2%/}"/*) ]]
 }
 
 # Record each ancestor directory of a path as a key in an associative array,

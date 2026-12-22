@@ -32,7 +32,7 @@ _stow_sh_evict=true
 _stow_sh_dotfiles=false
 _stow_sh_no_folding=false
 _stow_sh_xdg_mode=true
-_stow_sh_git_mode="auto"  # auto, true, false
+_stow_sh_git_mode="auto" # auto, true, false
 _stow_sh_dir=""
 _stow_sh_target=""
 _stow_sh_source=""
@@ -76,7 +76,7 @@ stow_sh::is_preflight() { [[ "${_stow_sh_preflight:-false}" == true ]]; }
 #
 # Usage: stow_sh::usage <exit_code>
 stow_sh::usage() {
-    cat <<HELPEOF
+    cat << HELPEOF
 
 stow.sh — a symlink manager for dotfiles
 
@@ -252,8 +252,8 @@ stow_sh::__resolve_source() {
 # Usage: stow_sh::parse_args "$@"
 stow_sh::parse_args() {
     stow_sh::log debug 3 "parse_args() invoked with args: $*"
-    local -A explicit_ops=()  # operation name → action flag as typed
-    local -A flag_seen=()     # keyed by flag, for the exclusivity checks
+    local -A explicit_ops=() # operation name → action flag as typed
+    local -A flag_seen=()    # keyed by flag, for the exclusivity checks
     local current_op=stow
     local -a expanded_short_opts
     local i op
