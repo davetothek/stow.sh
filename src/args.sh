@@ -226,11 +226,13 @@ stow_sh::__in_git_work_tree() {
 }
 
 # Resolve the source directory into _stow_sh_source, once.
-# Defaults to $PWD when -d is not given.
+# Defaults to the current directory when -d is not given. The path is physical
+# (symlinks resolved): the default target derives from it, and relative link
+# text computed from a symlinked path resolves to the wrong place.
 stow_sh::__resolve_source() {
     [[ -n "$_stow_sh_source" ]] && return 0
     if [[ -z "$_stow_sh_dir" ]]; then
-        _stow_sh_source="$(pwd)"
+        _stow_sh_source="$(pwd -P)"
     else
         _stow_sh_source="$(realpath "$_stow_sh_dir")"
     fi
@@ -501,8 +503,8 @@ stow_sh::parse_args() {
 
 # Resolve source and target directories to absolute paths.
 #
-# If -d was not given, defaults to $PWD. If -t was not given, defaults
-# to the parent of the source directory (matching GNU Stow behavior).
+# If -d was not given, defaults to the current directory. If -t was not given,
+# defaults to the parent of the source directory (matching GNU Stow behavior).
 #
 # Usage: stow_sh::setup_paths
 stow_sh::setup_paths() {

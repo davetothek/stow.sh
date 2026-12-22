@@ -23,6 +23,20 @@ teardown() {
 # Basic stow operations
 # ============================================================
 
+@test "integration: stow from a symlinked cwd creates resolving links" {
+    local pkg="$SOURCE_DIR/pkg"
+    mkdir -p "$pkg" "$TEST_DIR/a/b/c"
+    echo "content" > "$pkg/.bashrc"
+    # The symlink sits at another depth than the directory it points to.
+    ln -s "$TEST_DIR" "$TEST_DIR/a/b/c/alias"
+
+    cd "$TEST_DIR/a/b/c/alias/dotfiles"
+    run "$STOW_SH" -G --no-xdg -S pkg
+    [ "$status" -eq 0 ]
+    [ -L "$TEST_DIR/.bashrc" ]
+    [ "$(cat "$TEST_DIR/.bashrc")" = "content" ]
+}
+
 @test "integration: stow flat files" {
     local pkg="$SOURCE_DIR/pkg"
     mkdir -p "$pkg"
