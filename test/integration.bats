@@ -2847,3 +2847,63 @@ _snapshot() {
     [ "$status" -eq 0 ]
     [[ "$output" == *"+ stow dotfiles (1 targets)"* ]]
 }
+
+@test "integration: an unfold where each condition fails leaves no empty directory" {
+    local op
+    for op in -S -R; do
+        rm -rf "$SOURCE_DIR" "$TARGET_DIR"
+        mkdir -p "$SOURCE_DIR/pkg/up/d/sub" "$TARGET_DIR/up"
+        # Stow runs with git, restow without it.
+        [[ "$op" == -R ]] || git -C "$SOURCE_DIR" init -q
+        echo "f" > "$SOURCE_DIR/pkg/up/d/f"
+        echo "g" > "$SOURCE_DIR/pkg/up/d/sub/g"
+        echo "keep" > "$TARGET_DIR/up/keep"
+        "$STOW_SH" --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -S pkg
+        [ -L "$TARGET_DIR/up/d" ]
+        mv "$SOURCE_DIR/pkg/up/d/f" "$SOURCE_DIR/pkg/up/d/f##no"
+        mv "$SOURCE_DIR/pkg/up/d/sub/g" "$SOURCE_DIR/pkg/up/d/sub/g##no"
+
+        run "$STOW_SH" --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" "$op" pkg
+        [ "$status" -eq 0 ]
+        [ ! -e "$TARGET_DIR/up/d" ]
+        [ ! -L "$TARGET_DIR/up/d" ]
+        [ "$(cat "$TARGET_DIR/up/keep")" = "keep" ]
+        [ -f "$SOURCE_DIR/pkg/up/d/f##no" ]
+        [ -f "$SOURCE_DIR/pkg/up/d/sub/g##no" ]
+    done
+}
+
+@test "integration: an unfold with one true condition keeps its directory" {
+    mkdir -p "$SOURCE_DIR/pkg/d"
+    echo "f" > "$SOURCE_DIR/pkg/d/f"
+    echo "g" > "$SOURCE_DIR/pkg/d/g"
+    "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -S pkg
+    mv "$SOURCE_DIR/pkg/d/f" "$SOURCE_DIR/pkg/d/f##no"
+
+    run "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -S pkg
+    [ "$status" -eq 0 ]
+    [ "$(cat "$TARGET_DIR/d/g")" = "g" ]
+    [ ! -e "$TARGET_DIR/d/f" ]
+}
+
+@test "integration: an empty directory of the user stays when no condition passes" {
+    mkdir -p "$SOURCE_DIR/pkg/d" "$TARGET_DIR/d"
+    echo "f" > "$SOURCE_DIR/pkg/d/f##no"
+
+    run "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -S pkg
+    [ "$status" -eq 0 ]
+    [ -d "$TARGET_DIR/d" ]
+}
+
+@test "integration: another package takes the path of an unfold without an entry" {
+    # Package a makes room in the restow phase, and b links a file there.
+    mkdir -p "$SOURCE_DIR/a/d" "$SOURCE_DIR/b"
+    echo "f" > "$SOURCE_DIR/a/d/f"
+    echo "b" > "$SOURCE_DIR/b/d"
+    "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -S a
+    mv "$SOURCE_DIR/a/d/f" "$SOURCE_DIR/a/d/f##no"
+
+    run "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -R a -S b
+    [ "$status" -eq 0 ]
+    [ "$(cat "$TARGET_DIR/d")" = "b" ]
+}

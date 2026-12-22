@@ -476,6 +476,7 @@ stow_sh::__link_targets() {
 
         stow_sh::__create_link "$source_path" "$link_path" "$pkg_dir" "$target_dir" || had_error=true
     done
+    stow_sh::__drop_empty_unfolds "$target_dir" || had_error=true
 
     if [[ "$had_error" == true ]]; then
         return 1
@@ -701,6 +702,39 @@ stow_sh::__unfold_stale() {
         return 1
     fi
     _stow_sh_unfolded_folds["$fold_link"]="unfolded"
+    return 0
+}
+
+# Remove each directory that an unfold of this package made and that got no
+# entry. That happens when the conditions of every file below it fail. The
+# parent directories are older than the run, so they stay.
+#
+# Usage: stow_sh::__drop_empty_unfolds target_dir
+# Returns: 0 on success, 1 if a directory could not be removed
+stow_sh::__drop_empty_unfolds() {
+    local dir left
+    for dir in "${!_stow_sh_unfolded_folds[@]}"; do
+        # The unfold itself counts as one claim. More claims are entries.
+        [[ "${_stow_sh_unfolded_folds[$dir]}" == unfolded ]] || continue
+        [[ "${_stow_sh_claimed_under[$dir]:-0}" -eq 1 ]] || continue
+
+        if stow_sh::is_dry_run; then
+            _stow_sh_vacated["$dir"]=1
+            stow_sh::__parent_of "$dir"
+            if [[ -n "${_stow_sh_vacate_left[$_stow_sh_parent]+set}" ]]; then
+                left="${_stow_sh_vacate_left[$_stow_sh_parent]}"
+                _stow_sh_vacate_left["$_stow_sh_parent"]=$((left - 1))
+            fi
+        else
+            stow_sh::__is_dir_empty "$dir" || continue
+            stow_sh::log debug 2 "Removing empty directory: '$dir'"
+            if ! rmdir "$dir"; then
+                stow_sh::log error "Cannot remove empty directory: '$dir'"
+                return 1
+            fi
+        fi
+        unset '_stow_sh_claimed_under[$dir]'
+    done
     return 0
 }
 
