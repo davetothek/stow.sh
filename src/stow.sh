@@ -625,9 +625,13 @@ stow_sh::__unfold_stale() {
     fi
 
     # A fold point that serves only planned files comes apart without a move,
-    # so the eviction rules do not apply to it.
+    # so the eviction rules do not apply to it. The plan holds each file of a
+    # directory that it links as a whole.
     local needs_evict=false
-    stow_sh::__has_unplanned "$source_dir" && needs_evict=true
+    if [[ -z "${_stow_sh_planned_sources[$source_dir]+set}" ]] \
+        && ! stow_sh::__has_ancestor_in "$source_dir" _stow_sh_planned_sources; then
+        stow_sh::__has_unplanned "$source_dir" && needs_evict=true
+    fi
 
     # --no-evict: keep the fold point and tell the user what it hides. The
     # files stay visible at the target through the symlink, so nothing
@@ -687,8 +691,8 @@ stow_sh::__unfold_stale() {
         stow_sh::__link_to_dir "$fold_link" || status=$?
 
     # The walk needs the real directory. A dry-run walks without it.
-    if [[ $status -ne 1 ]]; then
-        status=0
+    [[ $status -eq 2 ]] && status=0
+    if [[ $status -eq 0 && "$needs_evict" == true ]]; then
         stow_sh::__unfold_stale_walk "$source_dir" "$fold_link" "" "$target_dir" || status=1
     fi
 

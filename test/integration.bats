@@ -2718,3 +2718,23 @@ _snapshot() {
     [ "$status" -eq 0 ]
     [ "$(cat "$TARGET_DIR/up/app/state")" = "state" ]
 }
+
+@test "integration: a link of the user to a planned directory does not evict its files" {
+    local flag
+    mkdir -p "$SOURCE_DIR/pkg/e" "$SOURCE_DIR/pkg/x"
+    git -C "$SOURCE_DIR" init -q
+    echo "e" > "$SOURCE_DIR/pkg/e/f"
+    echo "x" > "$SOURCE_DIR/pkg/x/f"
+    echo "state" | tee "$SOURCE_DIR/.gitignore" > "$SOURCE_DIR/pkg/x/state"
+
+    for flag in --evict --no-evict; do
+        rm -rf "$TARGET_DIR"
+        mkdir -p "$TARGET_DIR"
+        ln -s ../dotfiles/pkg/e "$TARGET_DIR/x"
+        run "$STOW_SH" --no-xdg "$flag" -d "$SOURCE_DIR" -t "$TARGET_DIR" -S pkg
+        [ "$status" -eq 0 ]
+        [ -f "$SOURCE_DIR/pkg/e/f" ]
+        [ "$(cat "$TARGET_DIR/e/f")" = "e" ]
+        [ "$(readlink "$TARGET_DIR/x/f")" = "../../dotfiles/pkg/x/f" ]
+    done
+}
