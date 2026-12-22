@@ -2637,3 +2637,84 @@ _snapshot() {
     [[ "$output" == *"Conflict: both '$SOURCE_DIR/b/d/x' and '$SOURCE_DIR/a/d/x' map to"* ]]
     [ -z "$(ls -A "$TARGET_DIR")" ]
 }
+
+# ============================================================
+# Directories without write permission
+# ============================================================
+
+@test "integration: a parent without write permission aborts with no change" {
+    [[ $EUID -eq 0 ]] && skip "root can write to each directory"
+    local locked="$TARGET_DIR/locked" op mode opt before
+    mkdir -p "$SOURCE_DIR/pkg/locked/new" "$locked/new"
+    echo "1" > "$SOURCE_DIR/pkg/first"
+    echo "2" > "$SOURCE_DIR/pkg/locked/f"
+    echo "3" > "$SOURCE_DIR/pkg/locked/new/g"
+
+    # Create: the parent exists, or is a directory below one that exists.
+    for mode in 555 666; do
+        for op in -S -R; do
+            chmod "$mode" "$locked"
+            run "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" "$op" pkg
+            chmod 755 "$locked"
+            [ "$status" -eq 1 ]
+            [[ "$output" == *"no permission to change the entries of '$locked'"* ]]
+            [[ "$output" == *"no changes made"* ]]
+            [ ! -L "$TARGET_DIR/first" ]
+        done
+    done
+
+    # Replace a file of the user.
+    echo "user" > "$locked/f"
+    chmod 555 "$locked"
+    for opt in --force --adopt; do
+        run "$STOW_SH" -G --no-xdg "$opt" -d "$SOURCE_DIR" -t "$TARGET_DIR" -S pkg
+        [ "$status" -eq 1 ]
+        [[ "$output" == *"no changes made"* ]]
+        [ ! -L "$TARGET_DIR/first" ]
+    done
+    chmod 755 "$locked"
+    rm "$locked/f"
+
+    # Delete, and leave a link that is correct already.
+    "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -S pkg
+    before="$(_snapshot)"
+    chmod 555 "$locked"
+    run "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -S pkg
+    [ "$status" -eq 0 ]
+    for op in -D -R; do
+        run "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" "$op" pkg
+        [ "$status" -eq 1 ]
+        [[ "$output" == *"no changes made"* ]]
+    done
+    chmod 755 "$locked"
+    [ "$(_snapshot)" = "$before" ]
+}
+
+@test "integration: a stale fold point without write permission aborts with no change" {
+    [[ $EUID -eq 0 ]] && skip "root can write to each directory"
+    local locked before
+    mkdir -p "$SOURCE_DIR/pkg/up/app" "$TARGET_DIR/up"
+    git -C "$SOURCE_DIR" init -q
+    echo "conf" > "$SOURCE_DIR/pkg/up/app/conf"
+    echo "rc" > "$SOURCE_DIR/pkg/a-rc"
+    echo "state" > "$SOURCE_DIR/.gitignore"
+    "$STOW_SH" --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -S pkg
+    [ -L "$TARGET_DIR/up/app" ]
+    rm "$TARGET_DIR/a-rc"
+    echo "state" > "$SOURCE_DIR/pkg/up/app/state"
+    before="$(_snapshot)"
+
+    # The parent of the fold point, then the package directory that it serves.
+    for locked in "$TARGET_DIR/up" "$SOURCE_DIR/pkg/up/app"; do
+        chmod 555 "$locked"
+        run "$STOW_SH" --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -S pkg
+        chmod 755 "$locked"
+        [ "$status" -eq 1 ]
+        [[ "$output" == *"no changes made"* ]]
+        [ "$(_snapshot)" = "$before" ]
+    done
+
+    run "$STOW_SH" --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -S pkg
+    [ "$status" -eq 0 ]
+    [ "$(cat "$TARGET_DIR/up/app/state")" = "state" ]
+}

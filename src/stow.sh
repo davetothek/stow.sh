@@ -167,11 +167,38 @@ stow_sh::__is_vacated() {
     [[ -n "${_stow_sh_vacated[$1]+set}" ]] || stow_sh::__has_ancestor_in "$1" _stow_sh_vacated "$2"
 }
 
+# Check in a dry-run pass that the real pass can create, move, or delete an
+# entry of a directory. Without the check, the real pass stops halfway.
+#
+# The pass can create the directory, or replace it, before it changes the entry.
+# The directory that counts is then the one that holds the topmost such path.
+#
+# Usage: stow_sh::__check_writable dir target_dir
+# Returns: 0 if the directory is writable or in a real pass, 1 otherwise
+stow_sh::__check_writable() {
+    stow_sh::is_dry_run || return 0
+
+    local dir="$1" path="$1"
+    while [[ "$path" != "$2" && "$path" != "." && "$path" != "/" ]]; do
+        stow_sh::__parent_of "$path"
+        if [[ ! -d "$path" || -n "${_stow_sh_vacated[$path]+set}" ]] \
+            || [[ -L "$path" && -n "${_stow_sh_claimed_under[$path]+set}" ]]; then
+            dir="$_stow_sh_parent"
+        fi
+        path="$_stow_sh_parent"
+    done
+
+    [[ -w "$dir" && -x "$dir" ]] && return 0
+    stow_sh::log error "Conflict: no permission to change the entries of '$dir'"
+    return 1
+}
+
 # Record that a dry-run pass would delete a link, and each parent directory
 # that only holds deleted entries then. This mirrors the parent cleanup of
-# __remove_link.
+# __unlink.
 #
 # Usage: stow_sh::__vacate link_path target_dir
+# Returns: 0 on success, 1 if the real pass has no permission for a deletion
 stow_sh::__vacate() {
     local path="$1"
     local target_dir="$2"
@@ -182,6 +209,7 @@ stow_sh::__vacate() {
 
         stow_sh::__parent_of "$path"
         dir="$_stow_sh_parent"
+        stow_sh::__check_writable "$dir" "$target_dir" || return 1
         [[ "$dir" == "$target_dir" || "$dir" == "/" || -L "$dir" ]] && return 0
 
         if [[ -n "${_stow_sh_vacate_left[$dir]+set}" ]]; then
@@ -640,6 +668,12 @@ stow_sh::__unfold_stale() {
         done
     done < <(git -C "$source_dir" ls-files -z 2> /dev/null)
 
+    stow_sh::__parent_of "$fold_link"
+    if ! stow_sh::__check_writable "$_stow_sh_parent" "$target_dir"; then
+        _stow_sh_unfolded_folds["$fold_link"]="error"
+        return 1
+    fi
+
     # A directory after the pass, also if no claim lies below it.
     local count="${_stow_sh_claimed_under[$fold_link]:-0}"
     _stow_sh_claimed_under["$fold_link"]=$((count + 1))
@@ -779,6 +813,12 @@ stow_sh::__unfold_stale_walk() {
         # dry-run still sees the entry itself through the fold point.
         if ! stow_sh::is_dry_run && [[ -e "$dest" || -L "$dest" ]]; then
             stow_sh::log error "Refusing to evict '$entry': '$dest' already exists"
+            had_error=true
+            continue
+        fi
+        # A directory that moves to another parent must be writable itself.
+        if ! stow_sh::__check_writable "$source_dir" "$target_dir" \
+            || { [[ -d "$entry" && ! -L "$entry" ]] && ! stow_sh::__check_writable "$entry" "$target_dir"; }; then
             had_error=true
             continue
         fi
@@ -1077,6 +1117,8 @@ stow_sh::__clear_symlink() {
     fi
 
     stow_sh::__check_force "$link_path" "$target_dir" || return 1
+    stow_sh::__parent_of "$link_path"
+    stow_sh::__check_writable "$_stow_sh_parent" "$target_dir" || return 1
     stow_sh::__run_op \
         "remove conflicting symlink: '$link_path' -> '$existing_raw'" \
         "force $link_path" \
@@ -1142,6 +1184,10 @@ stow_sh::__clear_real_path() {
             stow_sh::log error "Conflict: cannot adopt '$link_path': only one of it and '$source_path' is a directory"
             return 1
         fi
+        stow_sh::__parent_of "$link_path"
+        stow_sh::__check_writable "$_stow_sh_parent" "$target_dir" || return 1
+        stow_sh::__parent_of "$source_path"
+        stow_sh::__check_writable "$_stow_sh_parent" "$target_dir" || return 1
         local rc=0
         stow_sh::__run_op \
             "adopt: '$link_path' -> '$source_path'" \
@@ -1154,6 +1200,8 @@ stow_sh::__clear_real_path() {
         return "$rc"
     elif stow_sh::is_force; then
         stow_sh::__check_force "$link_path" "$target_dir" || return 1
+        stow_sh::__parent_of "$link_path"
+        stow_sh::__check_writable "$_stow_sh_parent" "$target_dir" || return 1
         stow_sh::__run_op \
             "remove conflicting path: '$link_path'" \
             "force $link_path" \
@@ -1252,6 +1300,7 @@ stow_sh::__create_link() {
     [[ $rc -eq 2 ]] && return 0
     [[ $rc -ne 0 ]] && return 1
 
+    stow_sh::__check_writable "$link_dir" "$target_dir" || return 1
     if [[ ! -d "$link_dir" ]]; then
         if stow_sh::is_dry_run; then
             stow_sh::log debug 1 "WOULD mkdir -p '$link_dir'"
@@ -1432,7 +1481,7 @@ stow_sh::__remove_link() {
 # directories that are empty then.
 #
 # Usage: stow_sh::__unlink link_path target_dir
-# Returns: 0 on success, 1 if a command failed
+# Returns: 0 on success, 1 if a command failed or would fail
 stow_sh::__unlink() {
     local link_path="$1"
     local target_dir="$2"
@@ -1448,8 +1497,9 @@ stow_sh::__unlink() {
     stow_sh::__release_claim "$link_path" "$target_dir"
     if [[ $rc -eq 2 ]]; then
         # A link that exists only as a claim leaves nothing behind on disk.
-        [[ -L "$link_path" ]] && stow_sh::__vacate "$link_path" "$target_dir"
-        return 0
+        [[ -L "$link_path" ]] || return 0
+        stow_sh::__vacate "$link_path" "$target_dir"
+        return
     fi
 
     # Clean up empty parent directories. link_path is "$target_dir/...", so
