@@ -2546,3 +2546,44 @@ _snapshot() {
     [ "$(readlink "$TARGET_DIR/x/rc")" = "dots/a/x/rc" ]
     [ "$(cat "$TARGET_DIR/x/dots-extra/f")" = "2" ]
 }
+
+# ============================================================
+# Dangling links into the package
+# ============================================================
+
+@test "integration: a directory takes the place of an annotated file that is stowed" {
+    local op flag
+    for op in -S -R; do
+        for flag in --no-folding --no-xdg; do
+            mkdir -p "$SOURCE_DIR/pkg"
+            echo "x" > "$SOURCE_DIR/pkg/tool##extension"
+            "$STOW_SH" -G --no-xdg --no-folding -d "$SOURCE_DIR" -t "$TARGET_DIR" -S pkg
+            [ -L "$TARGET_DIR/tool" ]
+            rm "$SOURCE_DIR/pkg/tool##extension"
+            mkdir -p "$SOURCE_DIR/pkg/tool"
+            echo "f" > "$SOURCE_DIR/pkg/tool/f"
+            # An annotated sibling keeps the directory from a fold.
+            echo "g" > "$SOURCE_DIR/pkg/tool/g##extension"
+
+            run "$STOW_SH" -G --no-xdg "$flag" -d "$SOURCE_DIR" -t "$TARGET_DIR" "$op" pkg
+            [ "$status" -eq 0 ]
+            [ ! -L "$TARGET_DIR/tool" ]
+            [ "$(readlink "$TARGET_DIR/tool/f")" = "../../dotfiles/pkg/tool/f" ]
+            [ "$(cat "$TARGET_DIR/tool/g")" = "g" ]
+            [ -z "$(find "$TARGET_DIR" -xtype l)" ]
+            rm -rf "$SOURCE_DIR/pkg" "$TARGET_DIR"
+            mkdir -p "$TARGET_DIR"
+        done
+    done
+}
+
+@test "integration: a foreign dangling symlink above a link path is a conflict" {
+    mkdir -p "$SOURCE_DIR/pkg/tool"
+    echo "f" > "$SOURCE_DIR/pkg/tool/f"
+    ln -s /nowhere "$TARGET_DIR/tool"
+
+    run "$STOW_SH" -G --no-xdg --no-folding -d "$SOURCE_DIR" -t "$TARGET_DIR" -S pkg
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"Conflict: '$TARGET_DIR/tool' is not a directory"* ]]
+    [ "$(readlink "$TARGET_DIR/tool")" = "/nowhere" ]
+}

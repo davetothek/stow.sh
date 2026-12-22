@@ -898,7 +898,8 @@ stow_sh::__check_outside_source() {
 # foreign. It stays, and the link goes through it.
 #
 # An ancestor that exists and is not a directory is a conflict: a regular file
-# or a dangling symlink cannot hold the link.
+# or a dangling symlink cannot hold the link. A link that this pass takes apart
+# can dangle too, and a dry-run still sees it. The claims hold it as a directory.
 #
 # The walk is bounded at target_dir: link_path is constructed as
 # "$target_dir/...", and any fold point stow created lives below it.
@@ -935,7 +936,7 @@ stow_sh::__check_ancestors() {
     # shellcheck disable=SC2154  # set by __parent_of (path.sh)
     dir="$_stow_sh_parent"
     while [[ "$dir" != "$target_dir" && "$dir" != "/" ]]; do
-        if [[ ! -d "$dir" && (-e "$dir" || -L "$dir") ]]; then
+        if [[ ! -d "$dir" && -z "${_stow_sh_claimed_under[$dir]+set}" && (-e "$dir" || -L "$dir") ]]; then
             stow_sh::log error "Conflict: '$dir' is not a directory, so '$link_path' cannot be created below it"
             return 1
         fi
