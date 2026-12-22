@@ -527,6 +527,10 @@ stow_sh::setup_paths() {
         local -a resolved=()
         for pkg in "${packages[@]}"; do
             [[ -z "$pkg" ]] && continue
+            if [[ ! -d "$_stow_sh_source/$pkg" ]]; then
+                stow_sh::log error "Package '$pkg' not found in source directory '$_stow_sh_source' or is not a directory"
+                exit 1
+            fi
             resolved+=("$(readlink -f "$_stow_sh_source/$pkg")")
         done
         packages=("${resolved[@]}")

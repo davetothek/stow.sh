@@ -1793,6 +1793,19 @@ EOF
     [ ! -L "$SOURCE_DIR/a/sub" ]
 }
 
+@test "integration: a missing package is named and nothing changes" {
+    mkdir -p "$SOURCE_DIR/vim"
+    echo "v" > "$SOURCE_DIR/vim/.vimrc"
+
+    local name
+    for name in nosuch no/such; do
+        run "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -S vim "$name"
+        [ "$status" -eq 1 ]
+        [[ "$output" == *"Package '$name' not found"* ]]
+        [ ! -e "$TARGET_DIR/.vimrc" ]
+    done
+}
+
 @test "integration: an action flag apart from its package acts on that package only" {
     mkdir -p "$SOURCE_DIR/vim" "$SOURCE_DIR/bash"
     echo "v" > "$SOURCE_DIR/vim/.vimrc"

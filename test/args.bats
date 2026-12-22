@@ -370,25 +370,25 @@ parse_no_git() {
 # --- setup_paths ---
 
 @test "setup_paths: defaults source to pwd" {
-    parse_no_git -S pkg
+    parse_no_git -S .
     stow_sh::setup_paths
     [[ "$(stow_sh::get_source)" == "$(pwd)" ]]
 }
 
 @test "setup_paths: defaults target to parent of source" {
-    parse_no_git -S pkg
+    parse_no_git -S .
     stow_sh::setup_paths
     [[ "$(stow_sh::get_target)" == "$(dirname "$(pwd)")" ]]
 }
 
 @test "setup_paths: uses -d for source" {
-    parse_no_git -d /tmp -S pkg
+    parse_no_git -d /tmp -S .
     stow_sh::setup_paths
     [[ "$(stow_sh::get_source)" == "/tmp" ]]
 }
 
 @test "setup_paths: uses -t for target" {
-    parse_no_git -t /tmp -S pkg
+    parse_no_git -t /tmp -S .
     stow_sh::setup_paths
     [[ "$(stow_sh::get_target)" == "/tmp" ]]
 }
@@ -401,7 +401,7 @@ parse_no_git() {
     mkdir -p "$tmp/real_target"
     ln -s "$tmp/real_target" "$tmp/link_target"
 
-    parse_no_git -t "$tmp/link_target" -S pkg
+    parse_no_git -t "$tmp/link_target" -S .
     stow_sh::setup_paths
     [[ "$(stow_sh::get_target)" == "$(readlink -f "$tmp/real_target")" ]]
 
@@ -440,6 +440,17 @@ parse_no_git() {
     parse_no_git -d "$tmp/s" -t "$tmp/s-home" -S vi
     stow_sh::setup_paths
     rm -rf "$tmp"
+}
+
+@test "setup_paths: reports a missing package by name" {
+    local name
+    for name in nosuch no/such; do
+        run bash -c 'source "$1/log.sh"; source "$1/path.sh"; source "$1/args.sh"
+            stow_sh::parse_args -G -S "$2"; stow_sh::setup_paths' \
+            _ "$BATS_TEST_DIRNAME/../src" "$name"
+        [ "$status" -eq 1 ]
+        [[ "$output" == *"Package '$name' not found"* ]]
+    done
 }
 
 # --- Positional packages ---
