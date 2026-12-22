@@ -1343,3 +1343,16 @@ teardown() {
     run stow_sh::__check_force "/no-such-file" "/"
     [ "$status" -eq 0 ]
 }
+
+@test "stow_package --force keeps a symlink that lies outside the target" {
+    mkdir -p "$PKG_DIR/.config" "$TEST_DIR/elsewhere"
+    echo "ours" > "$PKG_DIR/.config/rc"
+    ln -s "$TEST_DIR/elsewhere" "$TARGET_DIR/.config"
+    ln -s /nowhere "$TEST_DIR/elsewhere/rc"
+    _stow_sh_force=true
+
+    run stow_sh::stow_package "$PKG_DIR" "$TARGET_DIR" ".config/rc"
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"Refusing to force-remove '$TARGET_DIR/.config/rc': resolves outside target"* ]]
+    [ "$(readlink "$TEST_DIR/elsewhere/rc")" = "/nowhere" ]
+}

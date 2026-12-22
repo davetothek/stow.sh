@@ -622,7 +622,8 @@ stow_sh::__check_ancestors() {
 # Handle a symlink that occupies the link path: accept it if it already
 # points to the source, or remove it under --force.
 #
-# Usage: stow_sh::__clear_symlink source_path link_path rel_source
+# Usage: stow_sh::__clear_symlink source_path link_path rel_source \
+#        target_dir
 #   rel_source — the link content that stow creates for source_path
 # Returns: 0 if the link path is free, 1 on a conflict or a failed command, 2 if nothing is left
 #          to do (already stowed, or announced by a dry-run)
@@ -630,6 +631,7 @@ stow_sh::__clear_symlink() {
     local source_path="$1"
     local link_path="$2"
     local rel_source="$3"
+    local target_dir="$4"
 
     # Fast path: the link content matches exactly what stow creates (the
     # common case on a repeated stow) — no canonicalization forks needed.
@@ -652,6 +654,7 @@ stow_sh::__clear_symlink() {
         return 1
     fi
 
+    stow_sh::__check_force "$link_path" "$target_dir" || return 1
     stow_sh::__run_op \
         "remove conflicting symlink: '$link_path' -> '$existing_raw'" \
         "force $link_path" \
@@ -789,7 +792,7 @@ stow_sh::__create_link() {
         # conflict there stops the pre-flight of a clean run.
         stow_sh::log debug 2 "Ignoring state at '$link_path' — visible only through an unfolded fold point"
     elif [[ -L "$link_path" ]]; then
-        stow_sh::__clear_symlink "$source_path" "$link_path" "$rel_source" || rc=$?
+        stow_sh::__clear_symlink "$source_path" "$link_path" "$rel_source" "$target_dir" || rc=$?
     elif [[ -d "$source_path" && -d "$link_path" ]]; then
         # A child directory that does not exist at the target becomes a
         # directory symlink (fold). One that does exist unfolds in turn.
