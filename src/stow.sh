@@ -711,6 +711,12 @@ stow_sh::__clear_real_path() {
     local target_dir="$3"
 
     if stow_sh::is_adopt; then
+        # A move over the other type fails or nests one path in the other.
+        # Two directories never get here, because they auto-unfold.
+        if [[ -d "$source_path" || -d "$link_path" ]]; then
+            stow_sh::log error "Conflict: cannot adopt '$link_path': only one of it and '$source_path' is a directory"
+            return 1
+        fi
         local rc=0
         stow_sh::__run_op \
             "adopt: '$link_path' -> '$source_path'" \

@@ -1887,3 +1887,31 @@ EOF
     [ -L "$TARGET_DIR/.config" ]
     [ "$(cat "$TEST_DIR/elsewhere/x")" = "x" ]
 }
+
+@test "integration: --adopt refuses a directory where the package has a file" {
+    mkdir -p "$SOURCE_DIR/pkg" "$TARGET_DIR/app"
+    echo "a" > "$SOURCE_DIR/pkg/.aaa"
+    echo "ours" > "$SOURCE_DIR/pkg/app"
+    echo "mine" > "$TARGET_DIR/app/data"
+
+    run "$STOW_SH" -G --no-xdg --adopt -d "$SOURCE_DIR" -t "$TARGET_DIR" -S pkg
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"Conflict: cannot adopt '$TARGET_DIR/app'"* ]]
+    [ ! -L "$TARGET_DIR/.aaa" ]
+    [ "$(ls "$TARGET_DIR/app")" = "data" ]
+    [ "$(cat "$SOURCE_DIR/pkg/app")" = "ours" ]
+}
+
+@test "integration: --adopt refuses a file where the package has a directory" {
+    mkdir -p "$SOURCE_DIR/pkg/app"
+    echo "a" > "$SOURCE_DIR/pkg/.aaa"
+    echo "ours" > "$SOURCE_DIR/pkg/app/rc"
+    echo "mine" > "$TARGET_DIR/app"
+
+    run "$STOW_SH" -G --no-xdg --adopt -d "$SOURCE_DIR" -t "$TARGET_DIR" -S pkg
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"Conflict: cannot adopt '$TARGET_DIR/app'"* ]]
+    [ ! -L "$TARGET_DIR/.aaa" ]
+    [ "$(cat "$TARGET_DIR/app")" = "mine" ]
+    [ "$(ls "$SOURCE_DIR/pkg/app")" = "rc" ]
+}
