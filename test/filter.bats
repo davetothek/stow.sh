@@ -423,6 +423,9 @@ EOF
   run stow_sh::match_stowignore "build/output.o"
   [ "$status" -eq 0 ]
 
+  run stow_sh::match_stowignore "build/obj/output.o"
+  [ "$status" -eq 0 ]
+
   # Nested 'build' does NOT match
   run stow_sh::match_stowignore "src/build"
   [ "$status" -eq 1 ]
@@ -579,4 +582,22 @@ EOF
   [ "${#result[@]}" -eq 2 ]
   [ "${result[0]}" = ".bashrc" ]
   [ "${result[1]}" = ".config/nvim/init.lua" ]
+}
+
+@test "stow_sh::match_stowignore leading / with further slashes anchors to root" {
+  source "$BATS_TEST_DIRNAME/../src/log.sh"
+  source "$BATS_TEST_DIRNAME/../src/filter.sh"
+  _stow_sh_stowignore_glob=("/src/lib")
+
+  run stow_sh::match_stowignore "src/lib"
+  [ "$status" -eq 0 ]
+
+  run stow_sh::match_stowignore "src/lib/deep/utils.sh"
+  [ "$status" -eq 0 ]
+
+  run stow_sh::match_stowignore "other/src/lib"
+  [ "$status" -eq 1 ]
+
+  run stow_sh::match_stowignore "lib"
+  [ "$status" -eq 1 ]
 }

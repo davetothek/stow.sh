@@ -118,9 +118,8 @@ stow_sh::match_stowignore() {
                     return 0
                 fi
                 # Check if this matches the first ancestor segment so
-                # "/build" excludes "build/foo.sh"
-                local dir="${path%/*}"
-                if [[ "$dir" != "$path" && -n "$dir" && "$dir" != */* && "$dir" == $anchored ]]; then
+                # "/build" excludes "build/foo.sh" and "build/sub/foo.sh"
+                if [[ "$path" == */* && "${path%%/*}" == $anchored ]]; then
                     return 0
                 fi
             fi
