@@ -601,3 +601,28 @@ EOF
   run stow_sh::match_stowignore "lib"
   [ "$status" -eq 1 ]
 }
+
+@test "filter.sh keeps the ignore arrays that exist when it is sourced" {
+  _stow_sh_ignore=("^a")
+  _stow_sh_ignore_glob=("*.b")
+  source "$BATS_TEST_DIRNAME/../src/filter.sh"
+
+  [ "${_stow_sh_ignore[*]}" = "^a" ]
+  [ "${_stow_sh_ignore_glob[*]}" = "*.b" ]
+}
+
+@test "stow_sh::filter_candidates names the layer that excludes a path" {
+  source "$BATS_TEST_DIRNAME/../src/log.sh"
+  _stow_sh_stowignore_glob=("*.one")
+  _stow_sh_ignore=("two$")
+  _stow_sh_ignore_glob=("*.three")
+  _stow_sh_git_mode=false
+  stow_sh::log() { echo "$3" >&2; }
+
+  run stow_sh::filter_candidates <<< $'a.one\nb.two\nc.three'
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"excluded by .stowignore"* ]]
+  [[ "$output" == *"excluded by regex ignore"* ]]
+  [[ "$output" == *"excluded by glob ignore"* ]]
+  [[ "$output" != *"kept"* ]]
+}
