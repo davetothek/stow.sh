@@ -160,6 +160,7 @@ stow_sh::__eval_condition_string() {
     IFS=',' read -r -a conditions <<< "$condition_string"
 
     local condition expected func cond_type cond_args
+    local -a cond
     for condition in "${conditions[@]}"; do
         expected=0
         if [[ "$condition" == !* ]]; then

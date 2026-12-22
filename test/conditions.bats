@@ -323,3 +323,97 @@ FILE
     run stow_sh::check_conditions "tools##exe.ls/config##extension.sh"
     [ "$status" -eq 0 ]
 }
+
+# --- stow_sh::condition::os ---
+
+# Point the os condition at a sample os-release and a fixed kernel name.
+fake_os() {
+    _stow_sh_os_release_file="$BATS_TEST_TMPDIR/os-release"
+    printf '%s\n' "$@" > "$_stow_sh_os_release_file"
+    uname() { echo "Linux"; }
+}
+
+@test "condition::os matches ID" {
+    fake_os 'NAME="Arch Linux"' 'ID=arch'
+    run stow_sh::condition::os "arch"
+    [ "$status" -eq 0 ]
+}
+
+@test "condition::os matches every word of ID_LIKE" {
+    fake_os 'ID=pop' 'ID_LIKE="ubuntu debian"'
+    run stow_sh::condition::os "ubuntu"
+    [ "$status" -eq 0 ]
+    run stow_sh::condition::os "debian"
+    [ "$status" -eq 0 ]
+}
+
+@test "condition::os matches the lowercased NAME" {
+    fake_os "NAME='Fancy Distro'" 'ID=fancy'
+    run stow_sh::condition::os "fancy distro"
+    [ "$status" -eq 0 ]
+}
+
+@test "condition::os matches the kernel name" {
+    fake_os 'NAME="Ubuntu"' 'ID=ubuntu'
+    run stow_sh::condition::os "linux"
+    [ "$status" -eq 0 ]
+}
+
+@test "condition::os ignores the case of the argument" {
+    fake_os 'ID=ubuntu'
+    run stow_sh::condition::os "Ubuntu"
+    [ "$status" -eq 0 ]
+}
+
+@test "condition::os rejects another OS" {
+    fake_os 'NAME="Ubuntu"' 'ID=ubuntu' 'ID_LIKE=debian' 'VERSION_ID="24.04"'
+    run stow_sh::condition::os "arch"
+    [ "$status" -eq 1 ]
+    run stow_sh::condition::os "24.04"
+    [ "$status" -eq 1 ]
+}
+
+@test "condition::os reads a last line without a newline" {
+    fake_os
+    printf 'ID=alpine' > "$_stow_sh_os_release_file"
+    run stow_sh::condition::os "alpine"
+    [ "$status" -eq 0 ]
+}
+
+@test "condition::os matches the kernel name without an os-release file" {
+    _stow_sh_os_release_file="$BATS_TEST_TMPDIR/missing"
+    uname() { echo "Darwin"; }
+    run stow_sh::condition::os "darwin"
+    [ "$status" -eq 0 ]
+    run stow_sh::condition::os "linux"
+    [ "$status" -eq 1 ]
+}
+
+@test "condition::os does not execute os-release" {
+    fake_os "ID=\$(touch $BATS_TEST_TMPDIR/executed)"
+    run stow_sh::condition::os "linux"
+    [ "$status" -eq 0 ]
+    [ ! -e "$BATS_TEST_TMPDIR/executed" ]
+}
+
+@test "condition::os caches the names for the run" {
+    fake_os 'ID=arch'
+    stow_sh::condition::os "arch"
+    printf 'ID=debian\n' > "$_stow_sh_os_release_file"
+    run stow_sh::condition::os "arch"
+    [ "$status" -eq 0 ]
+    run stow_sh::condition::os "debian"
+    [ "$status" -eq 1 ]
+}
+
+# --- stow_sh::condition::desktop / laptop ---
+
+@test "condition::desktop is the inverse of condition::laptop" {
+    stow_sh::condition::laptop() { return 0; }
+    run stow_sh::condition::desktop
+    [ "$status" -eq 1 ]
+
+    stow_sh::condition::laptop() { return 1; }
+    run stow_sh::condition::desktop
+    [ "$status" -eq 0 ]
+}

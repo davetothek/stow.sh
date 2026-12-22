@@ -1720,3 +1720,15 @@ EOF
     [ -L "$TARGET_DIR/.config/bbb" ]
     [ -f "$TARGET_DIR/.config/existing" ] && [ ! -L "$TARGET_DIR/.config/existing" ]
 }
+
+@test "integration: os.<kernel> annotation deploys the file" {
+    local pkg="$SOURCE_DIR/pkg" kernel
+    kernel="$(uname -s)"
+    kernel="${kernel,,}"
+    mkdir -p "$pkg"
+    echo "content" > "$pkg/.profile##os.$kernel"
+
+    run "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -S pkg
+    [ "$status" -eq 0 ]
+    [ -L "$TARGET_DIR/.profile" ]
+}
