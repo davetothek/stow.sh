@@ -1188,3 +1188,29 @@ teardown() {
     [ -L "$TARGET_DIR/$name/config.toml" ]
     [ -f "$TARGET_DIR/$name/session.dat" ]
 }
+
+@test "stow_package --force works through a symlinked target path" {
+    # The force guard compares canonical paths, so a target directory that is
+    # itself reached through a symlink is not "outside the target".
+    ln -s "$TARGET_DIR" "$TEST_DIR/alias"
+    echo "ours" > "$PKG_DIR/.rc"
+    echo "old" > "$TARGET_DIR/.rc"
+    _stow_sh_force=true
+
+    run stow_sh::stow_package "$PKG_DIR" "$TEST_DIR/alias" ".rc"
+    [ "$status" -eq 0 ]
+    [ -L "$TARGET_DIR/.rc" ]
+}
+
+@test "unstow_package cleans up parents through a symlinked target path" {
+    ln -s "$TARGET_DIR" "$TEST_DIR/alias"
+    mkdir -p "$PKG_DIR/a/b"
+    echo "x" > "$PKG_DIR/a/b/f"
+    stow_sh::stow_package "$PKG_DIR" "$TEST_DIR/alias" "a/b/f"
+
+    run stow_sh::unstow_package "$PKG_DIR" "$TEST_DIR/alias" "a/b/f"
+    [ "$status" -eq 0 ]
+    [ ! -e "$TARGET_DIR/a" ]
+    [ -d "$TARGET_DIR" ]
+    [ -L "$TEST_DIR/alias" ]
+}
