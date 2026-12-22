@@ -1330,3 +1330,16 @@ teardown() {
     [ "$(cat "$PKG_DIR/app/state-a")" = "a" ]
     [ "$(cat "$TARGET_DIR/app/state-b")" = "b" ]
 }
+
+# =============================================================================
+# Guards and mismatched types
+# =============================================================================
+
+@test "__check_force accepts a path below a root target" {
+    echo "x" > "$TARGET_DIR/rc"
+
+    run stow_sh::__check_force "$TARGET_DIR/rc" "/"
+    [ "$status" -eq 0 ]
+    run stow_sh::__check_force "/no-such-file" "/"
+    [ "$status" -eq 0 ]
+}

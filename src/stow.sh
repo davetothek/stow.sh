@@ -162,6 +162,8 @@ stow_sh::stow_package() {
     local target_dir="$2"
     shift 2
     local -a resolved_targets=("$@")
+    # Empty for the root directory, so a link path has one leading slash
+    local link_root="${target_dir%/}"
 
     stow_sh::log debug 1 "Stowing ${#resolved_targets[@]} targets from '$pkg_dir' into '$target_dir'"
 
@@ -177,7 +179,7 @@ stow_sh::stow_package() {
     for _plan_target in "${resolved_targets[@]}"; do
         [[ -z "$_plan_target" ]] && continue
         stow_sh::__link_rel "$_plan_target"
-        _plan_link="$target_dir/$_stow_sh_link_rel"
+        _plan_link="$link_root/$_stow_sh_link_rel"
         _stow_sh_planned_links["$_plan_link"]=1
         stow_sh::__mark_ancestors "$_plan_link" _stow_sh_planned_under "$target_dir"
     done
@@ -204,7 +206,7 @@ stow_sh::stow_package() {
         # Compute source (what the symlink points to) and link path
         local source_path="$pkg_dir/$target"
         stow_sh::__link_rel "$target"
-        local link_path="$target_dir/$_stow_sh_link_rel"
+        local link_path="$link_root/$_stow_sh_link_rel"
 
         stow_sh::__create_link "$source_path" "$link_path" "$pkg_dir" "$target_dir" || had_error=true
     done
@@ -239,7 +241,7 @@ stow_sh::unstow_package() {
 
         # Compute the link path (annotation stripping + dotfiles translation)
         stow_sh::__link_rel "$target"
-        local link_path="$target_dir/$_stow_sh_link_rel"
+        local link_path="${target_dir%/}/$_stow_sh_link_rel"
         local source_path="$pkg_dir/$target"
 
         stow_sh::__remove_link "$source_path" "$link_path" "$target_dir" || had_error=true
@@ -294,7 +296,7 @@ stow_sh::__sweep_stale_folds() {
         [[ -z "$rel" && "$name" == ".git" ]] && continue
         child_rel="${rel:+$rel/}$name"
         stow_sh::__link_rel "$child_rel"
-        link_path="$target_dir/$_stow_sh_link_rel"
+        link_path="${target_dir%/}/$_stow_sh_link_rel"
 
         # The plan covers this path — prune, whatever its current form.
         [[ -n "${_stow_sh_planned_links[$link_path]+set}" ]] && continue

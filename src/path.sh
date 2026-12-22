@@ -57,11 +57,12 @@ stow_sh::__relpath() {
 
 # Check if a path is a directory itself or lies below it. The comparison is
 # textual and stops at a path boundary: "/p/vim-extra" is not within "/p/vim".
+# Each absolute path is within "/". No path is within an empty directory name.
 #
 # Usage: stow_sh::__is_within path dir
 # Returns: 0 if path is dir or below dir, 1 otherwise
 stow_sh::__is_within() {
-    [[ "$1" == "$2" || "$1" == "$2"/* ]]
+    [[ -n "$2" && ( "$1" == "$2" || "$1" == "${2%/}"/* ) ]]
 }
 
 # Record each ancestor directory of a path as a key in an associative array,

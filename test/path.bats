@@ -148,3 +148,16 @@ assert_rel() {
     run ! stow_sh::__is_dir_empty "$DIR"
     run ! stow_sh::__is_dir_empty "$DIR/missing"
 }
+
+@test "__is_within holds each absolute path for the root directory" {
+    stow_sh::__is_within "/" "/"
+    stow_sh::__is_within "/a" "/"
+    stow_sh::__is_within "/a/b" "/"
+}
+
+@test "__is_within rejects an empty directory name" {
+    run stow_sh::__is_within "/a" ""
+    [ "$status" -eq 1 ]
+    run stow_sh::__is_within "" ""
+    [ "$status" -eq 1 ]
+}
