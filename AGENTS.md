@@ -311,7 +311,8 @@ trigger recursive auto-unfold. This minimizes the number of symlinks created.
 symlinks are removed directly; real directories recurse. Empty directories are
 cleaned up by the parent-directory cleanup. When the link path lies below a
 directory symlink into the package, `__remove_covering_fold` removes that
-symlink one time.
+symlink one time. A user's file or symlink at the link path is an error, unless
+the conditions of the source fail (`__is_inactive`): stow made no link there.
 
 Example with `.config/opencode` (target has `bun.lock`, `node_modules/`):
 ```

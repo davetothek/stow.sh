@@ -2308,3 +2308,45 @@ assert_aborts_unchanged() {
     [ "$(cat "$TEST_DIR/ext-user/rc")" = "b" ]
     [ -L "$TEST_DIR/ext-user/rc" ]
 }
+
+@test "integration: unstow and restow leave a user path at a variant that is not active" {
+    mkdir -p "$SOURCE_DIR"/pkg/dir##no "$TARGET_DIR/dir"
+    echo "v" | tee "$SOURCE_DIR"/pkg/{.rc##os.nonexistent,.link##no,dir##no/file} > /dev/null
+    echo "z" > "$SOURCE_DIR/pkg/z"
+    echo "user" | tee "$TARGET_DIR"/{.rc,dir/file} "$TEST_DIR/other" > /dev/null
+    ln -s ../other "$TARGET_DIR/.link"
+
+    local op
+    for op in -S -R -D; do
+        run "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" "$op" pkg
+        [ "$status" -eq 0 ]
+        [ ! -L "$TARGET_DIR/.rc" ]
+        [ "$(cat "$TARGET_DIR/.rc")" = "user" ]
+        [ "$(cat "$TARGET_DIR/dir/file")" = "user" ]
+        [ "$(readlink "$TARGET_DIR/.link")" = "../other" ]
+    done
+    [ ! -e "$TARGET_DIR/z" ]
+}
+
+@test "integration: unstow removes a link whose condition does not pass any more" {
+    mkdir -p "$SOURCE_DIR"/pkg/dir##no
+    echo "v" | tee "$SOURCE_DIR"/pkg/{.rc##no,dir##no/file} > /dev/null
+    ln -s "../dotfiles/pkg/.rc##no" "$TARGET_DIR/.rc"
+    ln -s "../dotfiles/pkg/dir##no" "$TARGET_DIR/dir"
+
+    run "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -D pkg
+    [ "$status" -eq 0 ]
+    [ -z "$(ls -A "$TARGET_DIR")" ]
+}
+
+@test "integration: unstow refuses a user file at a variant that is active" {
+    mkdir -p "$SOURCE_DIR/pkg"
+    echo "a" > "$SOURCE_DIR/pkg/.rc##extension"
+    echo "b" > "$SOURCE_DIR/pkg/.rc##no"
+    echo "user" > "$TARGET_DIR/.rc"
+
+    run "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -D pkg
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"Cannot unstow: '$TARGET_DIR/.rc' is not a symlink"* ]]
+    [ "$(cat "$TARGET_DIR/.rc")" = "user" ]
+}
