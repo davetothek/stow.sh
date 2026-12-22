@@ -95,7 +95,14 @@ teardown() {
 
 setup() {
   cd "$TEST_REPO"
+  source "$BATS_TEST_DIRNAME/../src/log.sh"
   source "$BATS_TEST_DIRNAME/../src/filter.sh"
+}
+
+# Run one path through the filter pipeline with git filtering on.
+git_filter() {
+  _stow_sh_git_mode=true
+  run stow_sh::filter_candidates <<< "$1"
 }
 
 @test "stow_sh::match_glob_ignore returns true" {
@@ -118,28 +125,38 @@ setup() {
   [ "$status" -eq 1 ]
 }
 
-@test "stow_sh::git_should_ignore returns 0 for ignored file" {
-  relpath="."
-  run stow_sh::git_should_ignore "$relpath" ".env"
+@test "stow_sh::filter_candidates excludes an ignored file" {
+  git_filter ".env"
   [ "$status" -eq 0 ]
+  [ -z "$output" ]
 }
 
-@test "stow_sh::git_should_ignore returns 1 for re-included file" {
-  relpath="."
-  run stow_sh::git_should_ignore "$relpath" ".zshrc"
-  [ "$status" -eq 1 ]
+@test "stow_sh::filter_candidates keeps a re-included file" {
+  git_filter ".zshrc"
+  [ "$status" -eq 0 ]
+  [ "$output" = ".zshrc" ]
 }
 
-@test "stow_sh::git_should_ignore returns 1 for unlisted file" {
-  relpath="."
-  run stow_sh::git_should_ignore "$relpath" "data/file.txt"
-  [ "$status" -eq 1 ]
+@test "stow_sh::filter_candidates keeps an unlisted file" {
+  git_filter "data/file.txt"
+  [ "$status" -eq 0 ]
+  [ "$output" = "data/file.txt" ]
 }
 
-@test "stow_sh::git_should_ignore returns 1 when check-ignore fails" {
-  relpath="."
-  run stow_sh::git_should_ignore "$relpath" "notfound/unknown.txt"
-  [ "$status" -eq 1 ]
+@test "stow_sh::filter_candidates keeps a path that does not exist" {
+  git_filter "notfound/unknown.txt"
+  [ "$status" -eq 0 ]
+  [ "$output" = "notfound/unknown.txt" ]
+}
+
+@test "stow_sh::filter_candidates keeps paths when check-ignore fails" {
+  # Outside a work tree git exits with an error.
+  _stow_sh_git_mode=true
+  GIT_CEILING_DIRECTORIES="$(dirname "$BATS_TEST_TMPDIR")"
+  export GIT_CEILING_DIRECTORIES
+  run stow_sh::filter_candidates "$BATS_TEST_TMPDIR" <<< ".env"
+  [ "$status" -eq 0 ]
+  [ "$output" = ".env" ]
 }
 
 @test "stow_sh::filter_candidates passes through unfiltered paths" {
@@ -202,21 +219,21 @@ setup() {
   touch parent/child.txt
   git add . && git commit -m "test negation edge"
 
-  relpath="."
-  run stow_sh::git_should_ignore "$relpath" "parent/child.txt"
+  git_filter "parent/child.txt"
   [ "$status" -eq 0 ]
+  [ -z "$output" ]
 }
 
 @test "stow_sh::filter_candidates always ignores .git/ dir" {
-  relpath="."
   mkdir -p .git/hooks
   touch .git/hooks/pre-commit
 
-  run stow_sh::git_should_ignore "$relpath" ".git/hooks/pre-commit"
+  git_filter ".git/hooks/pre-commit"
   [ "$status" -eq 0 ]
+  [ -z "$output" ]
 }
 
-@test "stow_sh::git_should_ignore always ignores the root .gitignore" {
+@test "stow_sh::filter_candidates always ignores the root .gitignore" {
   # git normally reports .gitignore as NOT ignored (it is tracked), so this
   # has to be an explicit rule rather than a check-ignore result.
   #
@@ -224,23 +241,23 @@ setup() {
   # which needs a fixture whose rules do not contain '.*' (that pattern makes
   # git itself report every .gitignore basename as ignored, masking the rule
   # under test).
-  relpath="."
-  run stow_sh::git_should_ignore "$relpath" ".gitignore"
+  git_filter ".gitignore"
   [ "$status" -eq 0 ]
+  [ -z "$output" ]
 }
 
-@test "stow_sh::git_should_ignore keeps a --dotfiles dot-gitignore" {
+@test "stow_sh::filter_candidates keeps a --dotfiles dot-gitignore" {
   # dot-gitignore is payload, not a git rule source — git does not read it,
   # so stow.sh must still deploy it (as .gitignore under --dotfiles).
-  relpath="."
-  run stow_sh::git_should_ignore "$relpath" "dot-gitignore"
-  [ "$status" -eq 1 ]
+  git_filter "dot-gitignore"
+  [ "$status" -eq 0 ]
+  [ "$output" = "dot-gitignore" ]
 }
 
-@test "stow_sh::git_should_ignore keeps files merely ending in .gitignore" {
-  relpath="."
-  run stow_sh::git_should_ignore "$relpath" "templates/python.gitignore"
-  [ "$status" -eq 1 ]
+@test "stow_sh::filter_candidates keeps files merely ending in .gitignore" {
+  git_filter "templates/python.gitignore"
+  [ "$status" -eq 0 ]
+  [ "$output" = "templates/python.gitignore" ]
 }
 
 @test "stow_sh::filter_candidates excludes .gitignore in git mode" {

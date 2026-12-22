@@ -118,66 +118,18 @@ stow_sh::match_stowignore() {
     return 1
 }
 
-# Check whether a single path should be ignored by git rules.
-#
-# Uses `git check-ignore --verbose` to distinguish between matched ignore
-# rules and negation patterns (lines starting with !). The .git/ directory
-# and the package-root .gitignore are always ignored.
-#
-# Note: this forks a subprocess per call — use __build_git_ignored_set for
-# bulk filtering. Kept as a public function for testability.
-#
-# Usage: stow_sh::git_should_ignore relpath path
-# Returns: 0 if ignored, 1 if kept
-stow_sh::git_should_ignore() {
-    local relpath="$1"
-    local path="$2"
-    local check_path output last_line
-
-    # Always ignore .git/ directory explicitly
-    if [[ "$path" == ".git" || "$path" == .git/* ]]; then
-        return 0
-    fi
-
-    # The package-root .gitignore is the repository's own bookkeeping, not
-    # payload. git never reports it as ignored (it is normally tracked), so
-    # without this it would be stowed as ~/.gitignore.
-    #
-    # Root only: a nested .gitignore is content belonging to whatever subtree
-    # ships it (a vendored tree, a project template) and still deploys. And
-    # matched on the source name, so a --dotfiles `dot-gitignore` is untouched.
-    if [[ "$path" == ".gitignore" ]]; then
-        return 0
-    fi
-
-    if [[ "$relpath" == "." ]]; then
-        check_path="$path"
-    else
-        check_path="$relpath/$path"
-    fi
-
-    local rc=0
-    output=$(git check-ignore --verbose "$check_path" 2> /dev/null) || rc=$?
-
-    if [[ $rc -eq 0 ]]; then
-        last_line=$(tail -n1 <<< "$output")
-        if [[ "$last_line" =~ ^.*:[0-9]+:!.*$ ]]; then
-            return 1  # explicitly re-included via negation pattern
-        else
-            return 0  # matched an ignore rule
-        fi
-    elif [[ $rc -eq 1 ]]; then
-        return 1  # not ignored
-    else
-        return 1  # unknown failure — default to keeping the path
-    fi
-}
-
 # Build a set of git-ignored paths using a single batched call.
 #
 # Pipes all paths through `git check-ignore -n --verbose --stdin` and
 # parses the output to determine which paths are ignored. Negation
 # patterns (lines starting with !) are handled correctly.
+#
+# git's own bookkeeping is ignored without asking git: the .git/ directory and
+# the package-root .gitignore. git never reports the latter as ignored (it is
+# normally tracked), so without this rule it would be stowed as ~/.gitignore.
+# The rule covers the root only: a nested .gitignore is content of whatever
+# subtree ships it (a vendored tree, a project template) and deploys. It
+# matches the source name, so a --dotfiles `dot-gitignore` deploys too.
 #
 # Usage: stow_sh::__build_git_ignored_set paths_array ignored_set_name [pkg_dir]
 #   paths_array — name of array containing package-relative paths to check
@@ -197,7 +149,7 @@ stow_sh::__build_git_ignored_set() {
             _ignored["$p"]=1
             continue
         fi
-        # Same for the root .gitignore — see stow_sh::git_should_ignore.
+        # Same for the root .gitignore
         if [[ "$p" == ".gitignore" ]]; then
             _ignored["$p"]=1
             stow_sh::log debug 3 "Git metadata (never stowed): '$p'"
