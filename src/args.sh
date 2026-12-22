@@ -13,12 +13,11 @@
 # the source directory. If none are found, falls back to self-stow mode
 # (treating the source directory itself as the package).
 #
-# Depends on: log.sh
+# Depends on: log.sh (which also owns the verbosity level)
 
 # --- Module state ---
 
 _stow_sh_force=false
-_stow_sh_debug=0
 _stow_sh_dry_run=false
 # Internal: set during the conflict pre-flight pass. When true, operations
 # run mutation-free (like dry-run) and user-facing reports are suppressed —
@@ -47,7 +46,7 @@ declare -a _stow_sh_restow_targets=()
 # use command substitution: val="$(stow_sh::get_force)"
 
 stow_sh::get_force() { echo "$_stow_sh_force"; }
-stow_sh::get_debug() { echo "$_stow_sh_debug"; }
+stow_sh::get_debug() { echo "$_stow_sh_debug_level"; }
 stow_sh::get_dry_run() { echo "$_stow_sh_dry_run"; }
 stow_sh::get_color_mode() { echo "$_stow_sh_color_mode"; }
 stow_sh::get_dir() { echo "$_stow_sh_dir"; }
@@ -101,9 +100,10 @@ Actions:
                             updating dotfiles)
 
 Directories:
-  -d, --dir DIR             Source directory where packages live
+  -d, --dir DIR, --dir=DIR  Source directory where packages live
                             (default: current directory)
-  -t, --target DIR          Target directory for symlinks
+  -t, --target DIR, --target=DIR
+                            Target directory for symlinks
                             (default: parent of source directory)
 
 Filtering:
@@ -166,23 +166,91 @@ HELPEOF
     exit "$1"
 }
 
+# Name the state array that holds the packages of an operation.
+#
+# Usage: stow_sh::__op_array stow|unstow|restow
+# Sets: REPLY
+stow_sh::__op_array() {
+    case "$1" in
+        stow) REPLY=_stow_sh_stow_packages ;;
+        unstow) REPLY=_stow_sh_unstow_targets ;;
+        restow) REPLY=_stow_sh_restow_targets ;;
+    esac
+}
+
+# Append the leading non-option arguments to the named array.
+#
+# Usage: stow_sh::__collect_values array_name label [arg ...]
+# Sets: REPLY to the number of arguments consumed
+stow_sh::__collect_values() {
+    local -n _values="$1"
+    local label="$2"
+    shift 2
+    REPLY=0
+    while [[ $# -gt 0 && "$1" != -* ]]; do
+        _values+=("$1")
+        stow_sh::log debug 2 "Added $label: $1"
+        REPLY=$((REPLY + 1))
+        shift
+    done
+}
+
+# Exit with an error unless an option that takes a value has one.
+#
+# Usage: stow_sh::__require_value option value
+stow_sh::__require_value() {
+    if [[ -z "$2" ]]; then
+        stow_sh::log error "Option $1 requires a value"
+        exit 1
+    fi
+}
+
+# Exit with an error when both of two exclusive flags are given.
+#
+# Usage: stow_sh::__reject_both first_seen second_seen description
+#   first_seen, second_seen — non-empty when the flag is given
+stow_sh::__reject_both() {
+    if [[ -n "$1" && -n "$2" ]]; then
+        stow_sh::log error "$3 are mutually exclusive"
+        exit 1
+    fi
+}
+
+# Succeed when the source dir or the cwd is inside a git work tree.
+# Packages live in the source directory, so it is checked first. The cwd
+# covers layouts where each package is its own repository and the user
+# runs from inside one. The filter itself anchors at the package dir.
+stow_sh::__in_git_work_tree() {
+    git -C "${_stow_sh_dir:-.}" rev-parse --show-toplevel &> /dev/null \
+        || git rev-parse --show-toplevel &> /dev/null
+}
+
+# Resolve the source directory into _stow_sh_source, once.
+# Defaults to $PWD when -d is not given.
+stow_sh::__resolve_source() {
+    [[ -n "$_stow_sh_source" ]] && return 0
+    if [[ -z "$_stow_sh_dir" ]]; then
+        _stow_sh_source="$(pwd)"
+    else
+        _stow_sh_source="$(realpath "$_stow_sh_dir")"
+    fi
+}
+
 # Parse command-line arguments into module state.
 #
 # Handles short-flag expansion (e.g. -vvn → -v -v -n), long options,
-# multi-value flags (-S pkg1 pkg2), and auto-detection of git mode.
+# multi-value flags (-S pkg1 pkg2), positional packages, and auto-detection
+# of git mode.
 # After parsing, discovers default stow packages if none were given.
 #
 # Usage: stow_sh::parse_args "$@"
 stow_sh::parse_args() {
     stow_sh::log debug 3 "parse_args() invoked with args: $*"
-    local explicit_git_flag=false
-    local explicit_git_enable=false
-    local explicit_git_disable=false
-    local explicit_evict_enable=false
-    local explicit_evict_disable=false
-    local explicit_stow=false
-    local explicit_unstow=false
-    local explicit_restow=false
+    local -A explicit_ops=()  # keyed by operation name
+    local -A flag_seen=()     # keyed by flag, for the exclusivity checks
+    local -a positional=()
+    local -a expanded_short_opts
+    local i op
 
     while [[ $# -gt 0 ]]; do
         # Expand combined short flags: -vvn → -v -v -n
@@ -196,14 +264,28 @@ stow_sh::parse_args() {
         fi
         case "$1" in
             -d | --dir)
+                stow_sh::__require_value "$1" "${2:-}"
                 _stow_sh_dir="$2"
                 stow_sh::log debug 2 "Set dir: $_stow_sh_dir"
                 shift 2
                 ;;
+            --dir=*)
+                stow_sh::__require_value --dir "${1#*=}"
+                _stow_sh_dir="${1#*=}"
+                stow_sh::log debug 2 "Set dir: $_stow_sh_dir"
+                shift
+                ;;
             -t | --target)
+                stow_sh::__require_value "$1" "${2:-}"
                 _stow_sh_target="$2"
                 stow_sh::log debug 2 "Set target: $_stow_sh_target"
                 shift 2
+                ;;
+            --target=*)
+                stow_sh::__require_value --target "${1#*=}"
+                _stow_sh_target="${1#*=}"
+                stow_sh::log debug 2 "Set target: $_stow_sh_target"
+                shift
                 ;;
             -f | --force)
                 _stow_sh_force=true
@@ -216,27 +298,34 @@ stow_sh::parse_args() {
                 shift
                 ;;
             -v)
-                _stow_sh_debug=$((_stow_sh_debug + 1))
-                stow_sh::log debug 2 "Increased verbosity to $_stow_sh_debug"
+                _stow_sh_debug_level=$((_stow_sh_debug_level + 1))
+                stow_sh::log debug 2 "Increased verbosity to $_stow_sh_debug_level"
                 shift
                 ;;
             --verbose=*)
-                _stow_sh_debug="${1#*=}"
-                stow_sh::log debug 2 "Set verbosity level to $_stow_sh_debug"
+                if [[ ! "${1#*=}" =~ ^[0-9]+$ ]]; then
+                    stow_sh::log error "Invalid verbosity level: '${1#*=}' (expected a number)"
+                    exit 1
+                fi
+                _stow_sh_debug_level=$((10#${1#*=}))
+                stow_sh::log debug 2 "Set verbosity level to $_stow_sh_debug_level"
                 shift
                 ;;
             --color=*)
-                _stow_sh_color_mode="${1#*=}"
+                case "${1#*=}" in
+                    auto | always | never) _stow_sh_color_mode="${1#*=}" ;;
+                    *)
+                        stow_sh::log error "Invalid color mode: '${1#*=}' (expected auto, always or never)"
+                        exit 1
+                        ;;
+                esac
                 stow_sh::log debug 2 "Set color_mode=$_stow_sh_color_mode"
                 shift
                 ;;
             -i | --ignore)
                 shift
-                while [[ $# -gt 0 && "$1" != -* ]]; do
-                    _stow_sh_ignore+=("$1")
-                    stow_sh::log debug 2 "Added ignore pattern: $1"
-                    shift
-            done
+                stow_sh::__collect_values _stow_sh_ignore "ignore pattern" "$@"
+                shift "$REPLY"
                 ;;
             --ignore=*)
                 _stow_sh_ignore+=("${1#*=}")
@@ -245,11 +334,8 @@ stow_sh::parse_args() {
                 ;;
             -I | --ignore-glob)
                 shift
-                while [[ $# -gt 0 && "$1" != -* ]]; do
-                    _stow_sh_ignore_glob+=("$1")
-                    stow_sh::log debug 2 "Added ignore-glob pattern: $1"
-                    shift
-            done
+                stow_sh::__collect_values _stow_sh_ignore_glob "ignore-glob pattern" "$@"
+                shift "$REPLY"
                 ;;
             --ignore-glob=*)
                 _stow_sh_ignore_glob+=("${1#*=}")
@@ -258,44 +344,27 @@ stow_sh::parse_args() {
                 ;;
             -g | --git)
                 _stow_sh_git_mode=true
-                explicit_git_flag=true
-                explicit_git_enable=true
+                flag_seen[git]=1
                 stow_sh::log debug 2 "Explicitly enabled git mode"
                 shift
                 ;;
             -G | --no-git)
                 _stow_sh_git_mode=false
-                explicit_git_flag=true
-                explicit_git_disable=true
+                flag_seen[no-git]=1
                 stow_sh::log debug 2 "Explicitly disabled git mode"
                 shift
                 ;;
-            -S | --stow)
-                explicit_stow=true
+            -S | --stow | -D | --delete | -R | --restow)
+                case "$1" in
+                    -S | --stow) op=stow ;;
+                    -D | --delete) op=unstow ;;
+                    *) op=restow ;;
+                esac
+                explicit_ops[$op]=1
                 shift
-                while [[ $# -gt 0 && "$1" != -* ]]; do
-                    _stow_sh_stow_packages+=("$1")
-                    stow_sh::log debug 2 "Added stow target: $1"
-                    shift
-            done
-                ;;
-            -D | --delete)
-                explicit_unstow=true
-                shift
-                while [[ $# -gt 0 && "$1" != -* ]]; do
-                    _stow_sh_unstow_targets+=("$1")
-                    stow_sh::log debug 2 "Added unstow target: $1"
-                    shift
-            done
-                ;;
-            -R | --restow)
-                explicit_restow=true
-                shift
-                while [[ $# -gt 0 && "$1" != -* ]]; do
-                    _stow_sh_restow_targets+=("$1")
-                    stow_sh::log debug 2 "Added restow target: $1"
-                    shift
-            done
+                stow_sh::__op_array "$op"
+                stow_sh::__collect_values "$REPLY" "$op target" "$@"
+                shift "$REPLY"
                 ;;
             --adopt)
                 _stow_sh_adopt=true
@@ -304,13 +373,13 @@ stow_sh::parse_args() {
                 ;;
             --evict)
                 _stow_sh_evict=true
-                explicit_evict_enable=true
+                flag_seen[evict]=1
                 stow_sh::log debug 2 "Enabled evict mode"
                 shift
                 ;;
             --no-evict)
                 _stow_sh_evict=false
-                explicit_evict_disable=true
+                flag_seen[no-evict]=1
                 stow_sh::log debug 2 "Disabled evict mode"
                 shift
                 ;;
@@ -338,6 +407,7 @@ stow_sh::parse_args() {
                 ;;
             --)
                 shift
+                positional+=("$@")
                 break
                 ;;
             -*)
@@ -345,7 +415,8 @@ stow_sh::parse_args() {
                 stow_sh::usage 1
                 ;;
             *)
-                break
+                positional+=("$1")
+                shift
                 ;;
         esac
     done
@@ -355,73 +426,57 @@ stow_sh::parse_args() {
         stow_sh::log error "--force and --adopt are mutually exclusive"
         exit 1
     fi
-    if [[ "$explicit_git_enable" == true && "$explicit_git_disable" == true ]]; then
-        stow_sh::log error "-g/--git and -G/--no-git are mutually exclusive"
-        exit 1
-    fi
-    if [[ "$explicit_evict_enable" == true && "$explicit_evict_disable" == true ]]; then
-        stow_sh::log error "--evict and --no-evict are mutually exclusive"
-        exit 1
-    fi
+    stow_sh::__reject_both "${flag_seen[git]:-}" "${flag_seen[no-git]:-}" "-g/--git and -G/--no-git"
+    stow_sh::__reject_both "${flag_seen[evict]:-}" "${flag_seen[no-evict]:-}" "--evict and --no-evict"
 
-    # Auto-detect git mode when neither -g nor -G was given. Packages live
-    # in the source directory, so check there first. Fall back to the cwd
-    # for layouts where each package is its own repository and the user
-    # runs from inside one. The filter itself anchors at the package dir.
-    if [[ "$explicit_git_flag" == false ]]; then
-        if git -C "${_stow_sh_dir:-.}" rev-parse --is-inside-work-tree &> /dev/null \
-            || git rev-parse --is-inside-work-tree &> /dev/null; then
+    # Git mode is "auto" when neither -g nor -G is given. An explicit -g
+    # requires a work tree.
+    if [[ "$_stow_sh_git_mode" == auto ]]; then
+        if stow_sh::__in_git_work_tree; then
             _stow_sh_git_mode=true
             stow_sh::log debug 2 "Auto-enabled git mode (inside git repo)"
         else
             _stow_sh_git_mode=false
             stow_sh::log debug 2 "Not inside git repo — git mode disabled"
         fi
+    elif [[ "$_stow_sh_git_mode" == true ]] && ! stow_sh::__in_git_work_tree; then
+        stow_sh::log error "Cannot enable --git: neither the source dir nor the cwd is inside a git repository"
+        exit 1
     fi
-
     if [[ "$_stow_sh_git_mode" == true ]]; then
-        if ! git -C "${_stow_sh_dir:-.}" rev-parse --show-toplevel &> /dev/null \
-            && ! git rev-parse --show-toplevel &> /dev/null; then
-            stow_sh::log error "Cannot enable --git: neither the source dir nor the cwd is inside a git repository"
-            exit 1
-        fi
         stow_sh::log debug 2 "Git-aware mode enabled"
     fi
 
-    # At most one positional argument (legacy stow root path)
-    if [[ $# -gt 1 ]]; then
-        stow_sh::usage 1
-    elif [[ $# -eq 1 ]]; then
-        _stow_sh_stow_packages+=("$1")
-        stow_sh::log debug 2 "Added positional stow target: $1"
-    fi
+    # Positional arguments are stow packages
+    local pkg
+    for pkg in "${positional[@]}"; do
+        _stow_sh_stow_packages+=("$pkg")
+        stow_sh::log debug 2 "Added positional stow target: $pkg"
+    done
 
-    # Auto-discover packages when no package arguments were given.
+    # Auto-discover packages when no package arguments are given.
     # This applies to bare invocation (no flags) AND to -S/-D/-R without
     # package arguments. In all cases we scan for subdirectories first,
     # falling back to self-stow/unstow/restow (".") only when none exist.
-    local _discovery_mode=""
-
-    if [[ "$explicit_stow" == true && ${#_stow_sh_stow_packages[@]} -eq 0 ]]; then
-        _discovery_mode="stow"
-    elif [[ "$explicit_unstow" == true && ${#_stow_sh_unstow_targets[@]} -eq 0 ]]; then
-        _discovery_mode="unstow"
-    elif [[ "$explicit_restow" == true && ${#_stow_sh_restow_targets[@]} -eq 0 ]]; then
-        _discovery_mode="restow"
-    elif [[ ${#_stow_sh_stow_packages[@]} -eq 0 && ${#_stow_sh_unstow_targets[@]} -eq 0 && ${#_stow_sh_restow_targets[@]} -eq 0 ]]; then
-        _discovery_mode="stow"
+    local discovery_mode="" package_count=0
+    for op in stow unstow restow; do
+        stow_sh::__op_array "$op"
+        local -n op_packages="$REPLY"
+        package_count=$((package_count + ${#op_packages[@]}))
+        if [[ -z "$discovery_mode" && -n "${explicit_ops[$op]:-}" && ${#op_packages[@]} -eq 0 ]]; then
+            discovery_mode="$op"
+        fi
+    done
+    if [[ -z "$discovery_mode" && $package_count -eq 0 ]]; then
+        discovery_mode="stow"
     fi
 
-    if [[ -n "$_discovery_mode" ]]; then
-        local scan_root
-        if [[ -z "$_stow_sh_dir" ]]; then
-            scan_root="$(pwd)"
-        else
-            scan_root="$(realpath "$_stow_sh_dir")"
-        fi
-        stow_sh::log debug 1 "No packages specified — discovering subdirs in $scan_root"
+    if [[ -n "$discovery_mode" ]]; then
+        stow_sh::__resolve_source
+        stow_sh::log debug 1 "No packages specified — discovering subdirs in $_stow_sh_source"
 
-        local -a _discovered=()
+        local -a discovered=()
+        local dir
         while IFS= read -r dir; do
             [[ "$dir" == .* ]] && continue
             # Under --dotfiles, a dot- directory is hidden content (→ .name),
@@ -429,20 +484,18 @@ stow_sh::parse_args() {
             if stow_sh::is_dotfiles && [[ "$dir" == dot-* ]]; then
                 continue
             fi
-            _discovered+=("$dir")
-        done < <(find "$scan_root" -mindepth 1 -maxdepth 1 -type d -printf "%f\n")
+            discovered+=("$dir")
+        done < <(find "$_stow_sh_source" -mindepth 1 -maxdepth 1 -type d -printf "%f\n")
 
         # Self-stow/unstow fallback: treat the source dir itself as the package
-        if [[ ${#_discovered[@]} -eq 0 ]]; then
-            _discovered+=(".")
+        if [[ ${#discovered[@]} -eq 0 ]]; then
+            discovered+=(".")
             stow_sh::log debug 1 "No subdirectories found — using self-stow/unstow mode (.)"
         fi
 
-        case "$_discovery_mode" in
-            stow)   _stow_sh_stow_packages+=("${_discovered[@]}") ;;
-            unstow) _stow_sh_unstow_targets+=("${_discovered[@]}") ;;
-            restow) _stow_sh_restow_targets+=("${_discovered[@]}") ;;
-        esac
+        stow_sh::__op_array "$discovery_mode"
+        local -n discovery_packages="$REPLY"
+        discovery_packages+=("${discovered[@]}")
     fi
 }
 
@@ -455,11 +508,7 @@ stow_sh::parse_args() {
 stow_sh::setup_paths() {
     stow_sh::log debug 3 "setup_paths() with dir='$_stow_sh_dir' and target='$_stow_sh_target'"
 
-    if [[ -z "$_stow_sh_dir" ]]; then
-        _stow_sh_source="$(pwd)"
-    else
-        _stow_sh_source="$(realpath "$_stow_sh_dir")"
-    fi
+    stow_sh::__resolve_source
 
     if [[ -n "$_stow_sh_target" ]]; then
         _stow_sh_target="$(realpath "$_stow_sh_target")"
@@ -471,25 +520,15 @@ stow_sh::setup_paths() {
     stow_sh::log debug 2 "Using target: $_stow_sh_target"
 
     # Resolve package names to absolute paths
-    local -a _resolved=()
-    local _pkg
-    for _pkg in "${_stow_sh_stow_packages[@]}"; do
-        [[ -z "$_pkg" ]] && continue
-        _resolved+=("$(readlink -f "$_stow_sh_source/$_pkg")")
+    local op pkg
+    for op in stow unstow restow; do
+        stow_sh::__op_array "$op"
+        local -n packages="$REPLY"
+        local -a resolved=()
+        for pkg in "${packages[@]}"; do
+            [[ -z "$pkg" ]] && continue
+            resolved+=("$(readlink -f "$_stow_sh_source/$pkg")")
+        done
+        packages=("${resolved[@]}")
     done
-    _stow_sh_stow_packages=("${_resolved[@]}")
-
-    _resolved=()
-    for _pkg in "${_stow_sh_unstow_targets[@]}"; do
-        [[ -z "$_pkg" ]] && continue
-        _resolved+=("$(readlink -f "$_stow_sh_source/$_pkg")")
-    done
-    _stow_sh_unstow_targets=("${_resolved[@]}")
-
-    _resolved=()
-    for _pkg in "${_stow_sh_restow_targets[@]}"; do
-        [[ -z "$_pkg" ]] && continue
-        _resolved+=("$(readlink -f "$_stow_sh_source/$_pkg")")
-    done
-    _stow_sh_restow_targets=("${_resolved[@]}")
 }

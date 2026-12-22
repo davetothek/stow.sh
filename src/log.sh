@@ -13,7 +13,8 @@
 #
 # No dependencies.
 
-# Module state — color and verbosity are configured once via log_setup.
+# Module state — log_setup configures color and verbosity. Argument parsing
+# also writes the verbosity level, so parse-time debug messages print.
 _stow_sh_use_color=false
 _stow_sh_debug_level=0
 

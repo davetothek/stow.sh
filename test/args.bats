@@ -376,3 +376,63 @@ parse_no_git() {
 
     rm -rf "$tmp"
 }
+
+# --- Positional packages ---
+
+@test "parse_args: several positional args become stow packages" {
+    parse_no_git vim bash
+    [[ "${_stow_sh_stow_packages[*]}" == "vim bash" ]]
+}
+
+@test "parse_args: options after positional packages are parsed" {
+    parse_no_git vim -n bash
+    [[ "${_stow_sh_stow_packages[*]}" == "vim bash" ]]
+    stow_sh::is_dry_run
+}
+
+@test "parse_args: arguments after -- are packages" {
+    parse_no_git -- vim -odd
+    [[ "${_stow_sh_stow_packages[*]}" == "vim -odd" ]]
+}
+
+# --- Parse-time debug output ---
+
+@test "parse_args: -v flags enable later parse-time debug lines" {
+    run parse_no_git -vv -f -S pkg
+    [[ "$status" -eq 0 ]]
+    [[ "$output" == *"Enabled force mode"* ]]
+}
+
+@test "parse_args: --verbose=N enables later parse-time debug lines" {
+    run parse_no_git --verbose=2 -n -S pkg
+    [[ "$output" == *"Enabled dry-run mode"* ]]
+}
+
+# --- Argument validation ---
+
+@test "parse_args: -d, -t, --dir and --target require a value" {
+    local opt
+    for opt in -d --dir --dir= -t --target --target=; do
+        run parse_no_git "$opt"
+        [[ "$status" -eq 1 ]]
+        [[ "$output" == *"requires a value"* ]]
+    done
+}
+
+@test "parse_args: --dir= and --target= set the directories" {
+    parse_no_git --dir=/tmp/dotfiles --target=/home/user -S pkg
+    [[ "$(stow_sh::get_dir)" == "/tmp/dotfiles" ]]
+    [[ "$(stow_sh::get_target)" == "/home/user" ]]
+}
+
+@test "parse_args: --verbose rejects a non-numeric level" {
+    run parse_no_git --verbose=abc -S pkg
+    [[ "$status" -eq 1 ]]
+    [[ "$output" == *"[ERR] Invalid verbosity level"* ]]
+}
+
+@test "parse_args: --color rejects an unknown mode" {
+    run parse_no_git --color=bogus -S pkg
+    [[ "$status" -eq 1 ]]
+    [[ "$output" == *"[ERR] Invalid color mode"* ]]
+}
