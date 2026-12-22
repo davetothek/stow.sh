@@ -91,29 +91,6 @@ stow_sh::__dir_of() {
     fi
 }
 
-# Pure-bash relative path: sets _stow_sh_rel to the path of $2 relative to
-# directory $1. Equivalent to `realpath -m --relative-to="$1" "$2"` when both
-# inputs are canonical absolute paths (no symlink components, no . or ..).
-#
-# Callers must fall back to realpath when a path component may be a symlink
-# (textual and canonical parents diverge there).
-#
-# Usage: stow_sh::__relpath "/home/u/target/.config" "/home/u/pkgs/big/file"
-#        echo "$_stow_sh_rel"   # → "../../pkgs/big/file"
-stow_sh::__relpath() {
-    local from="${1%/}" to="${2%/}"
-    local up=""
-    while [[ "$to" != "$from" && "$to" != "$from"/* ]]; do
-        up+="../"
-        from="${from%/*}"
-        [[ -z "$from" ]] && from="/"
-    done
-    local rest="${to#"$from"}"
-    rest="${rest#/}"
-    local rel="${up}${rest}"
-    _stow_sh_rel="${rel:-.}"
-}
-
 # Compute the link path (relative to the target dir) for a resolved target.
 # Sets _stow_sh_link_rel (var-returning to avoid a subshell per target).
 #
@@ -470,6 +447,7 @@ stow_sh::__unfold_stale_walk() {
                 continue
             fi
             stow_sh::__relpath "$dest_dir" "$entry"
+            # shellcheck disable=SC2154  # set by __relpath (path.sh)
             stow_sh::log debug 1 "Linking tracked symlink: '$dest' -> '$entry'"
             stow_sh::report "+" "$dest -> $_stow_sh_rel"
             ln -s "$_stow_sh_rel" "$dest"
