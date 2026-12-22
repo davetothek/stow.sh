@@ -1824,6 +1824,17 @@ EOF
     [ -L "$TARGET_DIR/.rc" ]
 }
 
+@test "integration: a file name with a newline fails the run with no changes" {
+    mkdir -p "$SOURCE_DIR/good" "$SOURCE_DIR/bad"
+    touch "$SOURCE_DIR/good/.rc" "$SOURCE_DIR/bad/"$'two\nlines'
+
+    run "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" good bad
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"newline are not supported"* ]]
+    [[ "$output" != *"Source does not exist"* ]]
+    [ ! -e "$TARGET_DIR/.rc" ]
+}
+
 @test "integration: an action flag apart from its package acts on that package only" {
     mkdir -p "$SOURCE_DIR/vim" "$SOURCE_DIR/bash"
     echo "v" > "$SOURCE_DIR/vim/.vimrc"

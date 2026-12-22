@@ -93,3 +93,15 @@ teardown() {
     [[ "$output" == *"file with spaces.txt"* ]]
     [[ "$output" == *"dir with spaces/inner file.txt"* ]]
 }
+
+@test "scan_package fails on a file name with a newline and names it" {
+    local name
+    for name in $'two\nlines' $'trailing\n' $'dir\nname/file'; do
+        mkdir -p "$(dirname "$TEST_PKG/bad/$name")"
+        touch "$TEST_PKG/bad/$name"
+        run stow_sh::scan_package "$TEST_PKG"
+        [ "$status" -eq 1 ]
+        [[ "$output" == *"newline are not supported"*'\n'* ]]
+        rm -rf "$TEST_PKG/bad"
+    done
+}
