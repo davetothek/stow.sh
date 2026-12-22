@@ -363,7 +363,7 @@ stow_sh::__unfold_stale() {
         stow_sh::log debug 1 "Unfolding stale fold point: '$fold_link' -> '$source_dir'"
         stow_sh::report "+" "unfold $fold_link (stale fold point)"
         rm "$fold_link"
-        unset "_stow_sh_readlink_cache[$fold_link]"
+        unset '_stow_sh_readlink_cache[$fold_link]'
         mkdir "$fold_link"
         stow_sh::__unfold_stale_walk "$source_dir" "$fold_link" "" || status=1
     fi

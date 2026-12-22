@@ -1166,3 +1166,25 @@ teardown() {
     [ -L "$TARGET_DIR/app" ]
     [ -f "$sibling/app/x.conf" ]
 }
+
+@test "stow_package unfolds a fold point whose name holds a command substitution" {
+    # The name is data. Dropping its cache entry must not run it.
+    local name='app$(touch pwned)'
+    mkdir -p "$PKG_DIR/$name"
+    git -C "$PKG_DIR" init -q
+    echo "cfg" > "$PKG_DIR/$name/config.toml"
+    echo "state" > "$PKG_DIR/$name/session.dat"
+    ln -s "$PKG_DIR/$name" "$TARGET_DIR/$name"
+    _stow_sh_readlink_cache["$TARGET_DIR/$name"]="$PKG_DIR/$name"
+
+    # Without `run`: the cache must be visible to the assertions
+    cd "$TEST_DIR"
+    stow_sh::stow_package "$PKG_DIR" "$TARGET_DIR" "$name/config.toml"
+    cd "$BATS_TEST_DIRNAME"
+
+    [ ! -e "$TEST_DIR/pwned" ]
+    [ -z "${_stow_sh_readlink_cache["$TARGET_DIR/$name"]+set}" ]
+    [ -d "$TARGET_DIR/$name" ] && [ ! -L "$TARGET_DIR/$name" ]
+    [ -L "$TARGET_DIR/$name/config.toml" ]
+    [ -f "$TARGET_DIR/$name/session.dat" ]
+}
