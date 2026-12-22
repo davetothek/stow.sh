@@ -9,8 +9,8 @@ on:
 permissions:
   contents: write
 
-# No job installs packages through apt — see ci.yml. The runner image
-# ships shellcheck, and bats installs from a github.com clone.
+# Tool setup lives in .github/actions/setup-tools, and the lint and test
+# definitions live in the Makefile.
 jobs:
   release:
     runs-on: ubuntu-latest
@@ -19,21 +19,18 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Install bats
+      - name: Set up tools
+        uses: ./.github/actions/setup-tools
         timeout-minutes: 4
-        run: |
-          git clone --depth 1 --branch v1.11.0 https://github.com/bats-core/bats-core.git /tmp/bats-core
-          sudo /tmp/bats-core/install.sh /usr/local
-          bats --version
 
       - name: Lint
-        run: shellcheck src/*.sh bin/*.sh conditions.d/*.sh scripts/*.sh hooks/*
+        run: make lint
 
       - name: Test
         run: |
           git config --global user.email "ci@stow.sh"
           git config --global user.name "CI"
-          bats --verbose-run test/
+          make test
 
       - name: Build artifacts
         run: |
@@ -46,7 +43,7 @@ jobs:
             bin/ src/ conditions.d/ Makefile LICENSE
 
           # 2. Single self-contained executable — download, chmod +x, run.
-          scripts/bundle.sh dist/stow.sh
+          make bundle
 
           # 3. Checksums over both artifacts.
           ( cd dist && sha256sum stow.sh "stow.sh-${VERSION}.tar.gz" > SHA256SUMS )

@@ -5,16 +5,18 @@
 # dependencies beyond bash and coreutils — these are only needed to lint
 # and test it.
 #
-# `make lint` needs shellcheck and `make test` needs bats. Both skip with a
-# warning when the tool is missing, and so does the pre-commit hook, so
-# without these declared a commit can silently verify nothing. Declaring
-# them here puts both on PATH on cd into the repo and keeps contributors on
-# the same tools.
+# `make lint` needs shellcheck and `make test` needs bats. Both targets abort
+# when their tool is missing. `make lint` also shows a shfmt diff, and skips
+# that check with a note when shfmt is missing. The pre-commit hook skips a
+# target with a warning when its tool is missing, so without these declared a
+# commit can silently verify nothing. Declaring them here puts them on PATH on
+# cd into the repo and keeps contributors on the same tools.
 #
-# CI uses the shellcheck from the runner image and installs bats from a
-# bats-core clone (see .github/workflows/ci.yml) rather than bootstrapping
-# mise on the runner.
+# CI uses the shellcheck from the runner image and installs bats and shfmt
+# through .github/actions/setup-tools rather than bootstrapping mise on the
+# runner.
 
 [tools]
 bats = "latest"
 shellcheck = "latest"
+shfmt = "latest"
