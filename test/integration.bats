@@ -1915,3 +1915,53 @@ EOF
     [ "$(cat "$TARGET_DIR/app")" = "mine" ]
     [ "$(ls "$SOURCE_DIR/pkg/app")" = "rc" ]
 }
+
+@test "integration: restow evicts application state from a stale fold point" {
+    mkdir -p "$SOURCE_DIR/pkg/app"
+    git -C "$SOURCE_DIR" init -q
+    echo "cfg" > "$SOURCE_DIR/pkg/app/config"
+    "$STOW_SH" --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -S pkg
+    [ -L "$TARGET_DIR/app" ]
+    echo "state" > "$TARGET_DIR/app/state"
+    echo "state" > "$SOURCE_DIR/.gitignore"
+
+    run "$STOW_SH" -n --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -R pkg
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"WOULD evict"* ]]
+    [[ "$output" != *"WOULD unlink"* ]]
+
+    run "$STOW_SH" --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -R pkg
+    [ "$status" -eq 0 ]
+    [ "$(cat "$TARGET_DIR/app/state")" = "state" ]
+    [ ! -e "$SOURCE_DIR/pkg/app/state" ]
+    [ -L "$TARGET_DIR/app/config" ]
+}
+
+@test "integration: restow --no-evict keeps a stale fold point" {
+    mkdir -p "$SOURCE_DIR/pkg/app"
+    git -C "$SOURCE_DIR" init -q
+    echo "cfg" > "$SOURCE_DIR/pkg/app/config"
+    "$STOW_SH" --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -S pkg
+    echo "state" > "$TARGET_DIR/app/state"
+    echo "state" > "$SOURCE_DIR/.gitignore"
+
+    run "$STOW_SH" --no-evict --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -R pkg
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"Stale fold point kept"* ]]
+    [ -L "$TARGET_DIR/app" ]
+    [ "$(cat "$TARGET_DIR/app/state")" = "state" ]
+}
+
+@test "integration: restow --no-folding takes a fold point apart outside git" {
+    mkdir -p "$SOURCE_DIR/pkg/app/sub"
+    echo "a" > "$SOURCE_DIR/pkg/app/a"
+    echo "b" > "$SOURCE_DIR/pkg/app/sub/b"
+    "$STOW_SH" --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -S pkg
+    [ -L "$TARGET_DIR/app" ]
+
+    run "$STOW_SH" --no-folding --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -R pkg
+    [ "$status" -eq 0 ]
+    [ ! -L "$TARGET_DIR/app" ]
+    [ -L "$TARGET_DIR/app/a" ]
+    [ -L "$TARGET_DIR/app/sub/b" ]
+}

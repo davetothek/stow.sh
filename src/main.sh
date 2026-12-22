@@ -220,12 +220,12 @@ stow_sh::__apply_package() {
     esac
 
     local status=0
-    if [[ "$op" != stow ]]; then
-        stow_sh::unstow_package "$pkg_dir" "$target_dir" "${unstow_resolved[@]}" || status=1
-    fi
+    case "$op" in
+        restow) stow_sh::restow_package "$pkg_dir" "$target_dir" unstow_resolved stow_resolved || status=1 ;;
+        unstow) stow_sh::unstow_package "$pkg_dir" "$target_dir" "${unstow_resolved[@]}" || status=1 ;;
+        stow) stow_sh::stow_package "$pkg_dir" "$target_dir" "${stow_resolved[@]}" || status=1 ;;
+    esac
     if [[ "$op" != unstow ]]; then
-        stow_sh::stow_package "$pkg_dir" "$target_dir" "${stow_resolved[@]}" || status=1
-
         # A stow can change the package directory: --adopt moves files in,
         # and a stale unfold moves files out. Drop the cached resolution, so
         # a later operation on the same package scans it again. One package

@@ -26,7 +26,7 @@
 declare -gA _stow_sh_readlink_cache=()
 
 # Link paths this run plans to create, and their ancestor directories.
-# stow_package builds both sets again for each package. __create_link reads
+# __plan_and_sweep builds both sets again for each package. __create_link reads
 # them to tell a planned fold point from a stale one. __unfold_stale_walk
 # reads them to tell package content from application state.
 declare -gA _stow_sh_planned_links=()
@@ -161,11 +161,51 @@ stow_sh::stow_package() {
     local pkg_dir="$1"
     local target_dir="$2"
     shift 2
-    local -a resolved_targets=("$@")
-    # Empty for the root directory, so a link path has one leading slash
-    local link_root="${target_dir%/}"
 
-    stow_sh::log debug 1 "Stowing ${#resolved_targets[@]} targets from '$pkg_dir' into '$target_dir'"
+    local had_error=false
+    stow_sh::__plan_and_sweep "$pkg_dir" "$target_dir" "$@" || had_error=true
+    stow_sh::__link_targets "$pkg_dir" "$target_dir" "$@" || had_error=true
+
+    [[ "$had_error" == true ]] && return 1
+    return 0
+}
+
+# Restow a package: unstow it, then stow it again.
+#
+# The sweep for stale fold points runs before the unstow. The unstow deletes a
+# fold point without a look at the files that it serves, so an application's
+# file would stay in the package and vanish from the target.
+#
+# Usage: stow_sh::restow_package pkg_dir target_dir unstow_name stow_name
+#   unstow_name, stow_name — names of the arrays with the resolved targets
+# Returns: 0 on success, 1 if any target had an error
+stow_sh::restow_package() {
+    local pkg_dir="$1"
+    local target_dir="$2"
+    local -n _restow_unstow="$3"
+    local -n _restow_stow="$4"
+
+    local had_error=false
+    if ! stow_sh::__plan_and_sweep "$pkg_dir" "$target_dir" "${_restow_stow[@]}"; then
+        # A dry-run goes on, so that it shows each conflict.
+        stow_sh::is_dry_run || return 1
+        had_error=true
+    fi
+    stow_sh::unstow_package "$pkg_dir" "$target_dir" "${_restow_unstow[@]}" || had_error=true
+    stow_sh::__link_targets "$pkg_dir" "$target_dir" "${_restow_stow[@]}" || had_error=true
+
+    [[ "$had_error" == true ]] && return 1
+    return 0
+}
+
+# Record the plan for a package, then take apart its stale fold points.
+#
+# Usage: stow_sh::__plan_and_sweep pkg_dir target_dir target1 target2 ...
+# Returns: 0 on success, 1 if a stale fold point could not come apart
+stow_sh::__plan_and_sweep() {
+    local pkg_dir="$1"
+    local target_dir="$2"
+    shift 2
 
     # Record the plan before the run creates a link. The run then checks each
     # target against the full plan, not against the targets seen so far. The
@@ -176,10 +216,10 @@ stow_sh::stow_package() {
     _stow_sh_unfolded_folds=()
     _stow_sh_pkg_mutated=false
     local _plan_target _plan_link
-    for _plan_target in "${resolved_targets[@]}"; do
+    for _plan_target in "$@"; do
         [[ -z "$_plan_target" ]] && continue
         stow_sh::__link_rel "$_plan_target"
-        _plan_link="$link_root/$_stow_sh_link_rel"
+        _plan_link="${target_dir%/}/$_stow_sh_link_rel"
         _stow_sh_planned_links["$_plan_link"]=1
         stow_sh::__mark_ancestors "$_plan_link" _stow_sh_planned_under "$target_dir"
     done
@@ -187,9 +227,22 @@ stow_sh::stow_package() {
     # Sweep for stale fold points before the link loop. The loop's own
     # detection needs a planned link below a fold point, and a fold point
     # whose whole subtree the filter removed has none.
-    local had_error=false
-    stow_sh::__sweep_stale_folds "$pkg_dir" "" "$target_dir" || had_error=true
+    stow_sh::__sweep_stale_folds "$pkg_dir" "" "$target_dir"
+}
 
+# Create the link for each resolved target whose conditions pass.
+#
+# Usage: stow_sh::__link_targets pkg_dir target_dir target1 target2 ...
+# Returns: 0 on success, 1 if any target had a conflict that couldn't be resolved
+stow_sh::__link_targets() {
+    local pkg_dir="$1"
+    local target_dir="$2"
+    shift 2
+    local -a resolved_targets=("$@")
+
+    stow_sh::log debug 1 "Stowing ${#resolved_targets[@]} targets from '$pkg_dir' into '$target_dir'"
+
+    local had_error=false
     local target
     for target in "${resolved_targets[@]}"; do
         [[ -z "$target" ]] && continue
@@ -206,7 +259,7 @@ stow_sh::stow_package() {
         # Compute source (what the symlink points to) and link path
         local source_path="$pkg_dir/$target"
         stow_sh::__link_rel "$target"
-        local link_path="$link_root/$_stow_sh_link_rel"
+        local link_path="${target_dir%/}/$_stow_sh_link_rel"
 
         stow_sh::__create_link "$source_path" "$link_path" "$pkg_dir" "$target_dir" || had_error=true
     done
@@ -351,10 +404,15 @@ stow_sh::__unfold_stale() {
         esac
     fi
 
+    # A fold point that serves only planned files comes apart without a move,
+    # so the eviction rules do not apply to it.
+    local needs_evict=false
+    stow_sh::__has_unplanned "$source_dir" "$fold_link" && needs_evict=true
+
     # --no-evict: keep the fold point and tell the user what it hides. The
     # files stay visible at the target through the symlink, so nothing
     # breaks, but they live in the package until the user acts.
-    if ! stow_sh::is_evict; then
+    if [[ "$needs_evict" == true ]] && ! stow_sh::is_evict; then
         _stow_sh_unfolded_folds["$fold_link"]="kept"
         _stow_sh_fold_kept=true
         stow_sh::is_preflight || stow_sh::log warn "Stale fold point kept (--no-evict): '$fold_link' serves filtered files from inside the package. Re-run with --evict to unfold it, or with -n --evict to preview."
@@ -364,7 +422,7 @@ stow_sh::__unfold_stale() {
     # Eviction moves only files that git does not track. A package outside a
     # git work tree gives no way to tell package content from application
     # state, so keep the fold point and warn.
-    if ! git -C "$source_dir" rev-parse --is-inside-work-tree &> /dev/null; then
+    if [[ "$needs_evict" == true ]] && ! git -C "$source_dir" rev-parse --is-inside-work-tree &> /dev/null; then
         _stow_sh_unfolded_folds["$fold_link"]="kept"
         _stow_sh_fold_kept=true
         stow_sh::is_preflight || stow_sh::log warn "Stale fold point kept: '$fold_link' — the package is outside a git work tree, so stow.sh cannot tell package content from application state. Unfold it manually if intended."
@@ -403,6 +461,24 @@ stow_sh::__unfold_stale() {
     fi
     _stow_sh_unfolded_folds["$fold_link"]="unfolded"
     return 0
+}
+
+# Check if a fold point serves an entry that the plan does not hold.
+#
+# Usage: stow_sh::__has_unplanned source_dir dest_dir
+#   dest_dir — link path that source_dir maps to
+# Returns: 0 if there is such an entry at any depth, 1 otherwise
+stow_sh::__has_unplanned() {
+    local entry dest
+    stow_sh::__list_dir "$1"
+    for entry in "${_stow_sh_entries[@]}"; do
+        stow_sh::__dotfiles_translate_var "${entry##*/}"
+        dest="$2/$_stow_sh_dtrans"
+        [[ -n "${_stow_sh_planned_links[$dest]+set}" ]] && continue
+        [[ -n "${_stow_sh_planned_under[$dest]+set}" && -d "$entry" && ! -L "$entry" ]] || return 0
+        stow_sh::__has_unplanned "$entry" "$dest" && return 0
+    done
+    return 1
 }
 
 # Walk the source directory of a stale fold point. Move each entry that the
@@ -855,8 +931,11 @@ stow_sh::__remove_covering_fold() {
             # The ancestor covers this file if its resolved target is a
             # prefix of the file's source (both canonical).
             if [[ "$canonical_source" == "$ancestor_target"/* ]]; then
-                stow_sh::log debug 1 "Removing ancestor fold point: '$dir' (covers '$link_path')"
                 _stow_sh_handled_ancestors["$dir"]=1
+                # The sweep of a restow decided on this fold point: it keeps
+                # it, or a dry-run still sees one that comes apart.
+                [[ -n "${_stow_sh_unfolded_folds[$dir]+set}" ]] && return 0
+                stow_sh::log debug 1 "Removing ancestor fold point: '$dir' (covers '$link_path')"
                 stow_sh::__remove_link "$ancestor_target" "$dir" "$target_dir"
                 return
             fi
