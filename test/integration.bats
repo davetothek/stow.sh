@@ -1809,3 +1809,35 @@ EOF
     [ -f "$SOURCE_DIR/vim-extra/.config/app/x.conf" ]
     [ "$(cat "$TARGET_DIR/.config/app/sub/y.conf")" = "y" ]
 }
+
+# ============================================================
+# Pre-flight guarantees
+# ============================================================
+
+@test "integration: a regular file as parent of a link path aborts with zero changes" {
+    mkdir -p "$SOURCE_DIR/pkg/app"
+    echo "a" > "$SOURCE_DIR/pkg/.aaa"
+    echo "rc" > "$SOURCE_DIR/pkg/app/rc"
+    echo "mine" > "$TARGET_DIR/app"
+
+    run "$STOW_SH" -G --no-xdg --no-folding -d "$SOURCE_DIR" -t "$TARGET_DIR" -S pkg
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"Conflict: '$TARGET_DIR/app' is not a directory"* ]]
+    [[ "$output" == *"no changes made"* ]]
+    [ ! -L "$TARGET_DIR/.aaa" ]
+    [ "$(cat "$TARGET_DIR/app")" = "mine" ]
+}
+
+@test "integration: a dangling symlink as parent of a link path aborts with zero changes" {
+    mkdir -p "$SOURCE_DIR/pkg/app/sub"
+    echo "a" > "$SOURCE_DIR/pkg/.aaa"
+    echo "rc" > "$SOURCE_DIR/pkg/app/sub/rc"
+    ln -s "$TEST_DIR/unmounted" "$TARGET_DIR/app"
+
+    run "$STOW_SH" -G --no-xdg --no-folding --force -d "$SOURCE_DIR" -t "$TARGET_DIR" -S pkg
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"Conflict: '$TARGET_DIR/app' is not a directory"* ]]
+    [ ! -L "$TARGET_DIR/.aaa" ]
+    [ "$(readlink "$TARGET_DIR/app")" = "$TEST_DIR/unmounted" ]
+    [ ! -e "$TEST_DIR/unmounted" ]
+}

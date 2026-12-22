@@ -556,6 +556,9 @@ stow_sh::__each_child() {
 # A symlink that points anywhere else (a user's ~/.config → /somewhere, or a
 # fold point of another package) is foreign, and stays.
 #
+# An ancestor that exists and is not a directory is a conflict: a regular file
+# or a dangling symlink cannot hold the link.
+#
 # The walk is bounded at target_dir: link_path is constructed as
 # "$target_dir/...", and any fold point stow created lives below it.
 #
@@ -578,6 +581,10 @@ stow_sh::__check_ancestors() {
     # shellcheck disable=SC2154  # set by __parent_of (path.sh)
     dir="$_stow_sh_parent"
     while [[ "$dir" != "$target_dir" && "$dir" != "/" ]]; do
+        if [[ ! -d "$dir" && ( -e "$dir" || -L "$dir" ) ]]; then
+            stow_sh::log error "Conflict: '$dir' is not a directory, so '$link_path' cannot be created below it"
+            return 1
+        fi
         if [[ -L "$dir" ]]; then
             ancestor_target="$(readlink -f "$dir")"
             if stow_sh::__is_within "$ancestor_target" "$pkg_dir"; then
