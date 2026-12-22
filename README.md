@@ -68,7 +68,8 @@ the package.
   with `PREFIX=`; run `make` to list all targets.
 - **Uninstall**: `make uninstall` or `mise rm "github:davetothek/stow.sh"`.
 
-Requires Bash 4+. No other dependencies.
+Requires Bash 4.4+, GNU coreutils and GNU findutils. Git-aware filtering needs
+git.
 
 ## Quick start
 
@@ -76,6 +77,7 @@ Requires Bash 4+. No other dependencies.
 cd ~/dotfiles
 stow.sh              # stow every package into the parent directory
 stow.sh -S vim       # stow one package
+stow.sh vim bash     # stow several packages
 stow.sh -D vim       # unstow it
 stow.sh -R vim       # restow: unstow + stow, after changing the package
 stow.sh -n -v        # dry-run: show what would happen
@@ -100,7 +102,7 @@ Same model and core flags: `-S`/`-D`/`-R`, `-t`, `-d`, `--adopt`,
 
 | | GNU Stow | stow.sh |
 |---|:---:|:---:|
-| Runtime | Perl | Bash 4+ |
+| Runtime | Perl | Bash 4.4+ |
 | [`##` conditional files](#conditional-dotfiles) | – | ✓ |
 | [Git-aware filtering](#git-aware-filtering) (`-g`/`-G`) | – | ✓ |
 | Per-package ignore file | `.stow-local-ignore` | [`.stowignore`](#stowignore) |
@@ -124,8 +126,9 @@ Actions:
   -R, --restow PACKAGE ...    Remove, then re-create symlinks
 
 Directories:
-  -d, --dir DIR               Source directory (default: .)
-  -t, --target DIR            Target directory (default: parent of source)
+  -d, --dir DIR, --dir=DIR    Source directory (default: .)
+  -t, --target DIR, --target=DIR
+                              Target directory (default: parent of source)
 
 Filtering:
   -g, --git / -G, --no-git    Honour .gitignore (default: on inside a git repo)
@@ -138,12 +141,13 @@ Folding & naming:
   --dotfiles                  Link dot-foo as .foo
 
 Conflicts:
-  -f, --force                 Overwrite existing symlinks at the target
+  -f, --force                 Overwrite conflicting files and symlinks
   --adopt                     Move existing target files into the package
   --evict / --no-evict        Move filtered files out of a stale fold (default) / keep it
 
 Output:
-  -v, --verbose[=N]           More detail (repeatable: -vvv)
+  -v                          More detail (repeatable: -vvv)
+  --verbose=N                 Set the verbosity level
   -n, --no, --dry-run         Preview without changing anything
   --color=WHEN                auto | always | never
   -h, --help / --version
@@ -160,8 +164,15 @@ Four filters run in order; a path dropped by any of them is not stowed:
 
 ### .stowignore
 
-One glob per line; `#` starts a comment. A pattern matches the full relative
-path, the basename, or any ancestor directory. The file itself is never stowed.
+One glob per line; `#` starts a comment. The file itself is never stowed. A
+pattern that matches a directory excludes everything below it. The shape of the
+pattern decides what it can match:
+
+| Pattern | Matches |
+|---------|---------|
+| `*.bak`, `Makefile` (no `/`) | any file or directory of that name, at any depth |
+| `/build`, `/*.md` (leading `/` only) | an entry at the package root |
+| `src/lib`, `/src/lib` | that path from the package root |
 
 ```
 # .stowignore
@@ -232,7 +243,7 @@ when the shell is zsh, and is skipped entirely otherwise.
 
 | Condition | True when | Example |
 |-----------|-----------|---------|
-| `os.<name>` | `/etc/os-release` matches | `file##os.arch` |
+| `os.<name>` | the running OS has that name | `file##os.arch` |
 | `shell.<name>` | `$SHELL` basename matches | `file##shell.zsh` |
 | `exe.<name>` | executable is in `$PATH` | `file##exe.nvim` |
 | `wm.<name>` | alias for `exe` | `file##wm.sway` |
@@ -243,6 +254,9 @@ when the shell is zsh, and is skipped entirely otherwise.
 | `desktop` | no battery is present | `file##desktop` |
 | `no` | never | `cache##no` |
 | `extension` | always — keeps a file extension | `script.conf##extension.sh` |
+
+`os.<name>` ignores case and matches the `ID`, any `ID_LIKE` word or the `NAME`
+in `/etc/os-release`, or the kernel name from `uname -s` (`os.linux`).
 
 ### Custom conditions
 
