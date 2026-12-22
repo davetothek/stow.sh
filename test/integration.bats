@@ -1720,3 +1720,41 @@ EOF
     [ -L "$TARGET_DIR/.config/bbb" ]
     [ -f "$TARGET_DIR/.config/existing" ] && [ ! -L "$TARGET_DIR/.config/existing" ]
 }
+
+# ============================================================
+# Command line
+# ============================================================
+
+@test "integration: several positional packages are stowed" {
+    mkdir -p "$SOURCE_DIR/vim" "$SOURCE_DIR/bash"
+    echo "v" > "$SOURCE_DIR/vim/.vimrc"
+    echo "b" > "$SOURCE_DIR/bash/.bashrc"
+
+    run "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" vim bash
+    [ "$status" -eq 0 ]
+    [ -L "$TARGET_DIR/.vimrc" ]
+    [ -L "$TARGET_DIR/.bashrc" ]
+}
+
+@test "integration: a missing option value is a clean error" {
+    run "$STOW_SH" -G -d
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"requires a value"* ]]
+    [[ "$output" != *"unbound variable"* ]]
+}
+
+# A package name that contains a command substitution must stay inert when
+# the resolution cache drops it (--adopt changes the package directory).
+@test "integration: a package name is never evaluated as shell code" {
+    local name='p$(touch pwned)'
+    mkdir -p "$SOURCE_DIR/$name"
+    echo "package" > "$SOURCE_DIR/$name/.bashrc"
+    echo "target" > "$TARGET_DIR/.bashrc"
+    cd "$TEST_DIR"
+
+    run "$STOW_SH" -G --no-xdg --adopt -d "$SOURCE_DIR" -t "$TARGET_DIR" -S "$name"
+    cd "$BATS_TEST_DIRNAME"
+    [ "$status" -eq 0 ]
+    [ -L "$TARGET_DIR/.bashrc" ]
+    [ ! -e "$TEST_DIR/pwned" ]
+}

@@ -9,7 +9,7 @@
 # This is the main entrypoint script executed by bin/stow.sh.
 #
 # Depends on: version.sh, log.sh, args.sh, conditions.sh, filter.sh,
-#             scan.sh, fold.sh, xdg.sh, stow.sh
+#             scan.sh, fold.sh, xdg.sh, dotfiles.sh, stow.sh
 
 set -euo pipefail
 
@@ -51,7 +51,7 @@ stow_sh::resolve_package() {
     local pkg_dir
     pkg_dir="$(readlink -f "$2")"
 
-    # Copy barrier flags from the named variable
+    # Refer to the caller's barrier flag array by name
     local -n _barrier_flags="$barrier_flags_var"
 
     # Load .stowignore for this package (reset from previous package)
@@ -82,7 +82,7 @@ stow_sh::resolve_package() {
         relative_entries+=("${entry#"$pkg_dir"/}")
     done
 
-    if [[ $(stow_sh::get_debug) -ge 3 ]]; then
+    if [[ _stow_sh_debug_level -ge 3 ]]; then
         stow_sh::log debug 3 "Raw candidates (${#relative_entries[@]}):"
         local line
         for line in "${relative_entries[@]}"; do
@@ -95,7 +95,7 @@ stow_sh::resolve_package() {
     local -a filtered
     mapfile -t filtered < <(printf "%s\n" "${relative_entries[@]}" | stow_sh::filter_candidates "$pkg_dir")
 
-    if [[ $(stow_sh::get_debug) -ge 3 ]]; then
+    if [[ _stow_sh_debug_level -ge 3 ]]; then
         stow_sh::log debug 3 "Filtered candidates (${#filtered[@]}):"
         local line
         for line in "${filtered[@]}"; do
@@ -166,7 +166,77 @@ stow_sh::__resolve_package_cached() {
     _stow_sh_resolved="$out"
 }
 
-# Top-level entry point: parse → setup → resolve → stow/unstow/restow.
+# Resolve a package through the cache into the named array.
+#
+# Usage: stow_sh::__resolve_into array_name [--no-fold] barrier_flags_var pkg_dir
+# Returns: 1 if resolution failed
+stow_sh::__resolve_into() {
+    local -n _into="$1"
+    shift
+    stow_sh::__resolve_package_cached "$@" || return 1
+    _into=()
+    if [[ -n "$_stow_sh_resolved" ]]; then
+        mapfile -t _into <<< "$_stow_sh_resolved"
+    fi
+}
+
+# Run one operation on one package. A restow is an unstow followed by a stow.
+# Both target lists are resolved before the filesystem is touched.
+#
+# Usage: stow_sh::__apply_package stow|unstow|restow pkg_dir target_dir
+# Returns: 0 on success, 1 on a resolution failure or an unresolved conflict
+stow_sh::__apply_package() {
+    local op="$1"
+    local pkg_dir="$2"
+    local target_dir="$3"
+    local pkg="${pkg_dir##*/}"
+    local -a unstow_resolved=() stow_resolved=()
+
+    stow_sh::log debug 1 "${op^}ing package: $pkg"
+
+    # Unstow phase: skip folding (let __remove_link handle filesystem state)
+    if [[ "$op" != stow ]]; then
+        stow_sh::__resolve_into unstow_resolved --no-fold _stow_sh_barrier_flags "$pkg_dir" || return 1
+    fi
+    # Stow phase: use fold logic for optimal symlinks
+    if [[ "$op" != unstow ]]; then
+        stow_sh::__resolve_into stow_resolved _stow_sh_barrier_flags "$pkg_dir" || return 1
+    fi
+
+    case "$op" in
+        restow)
+            stow_sh::log debug 1 "Resolved ${#unstow_resolved[@]} unstow + ${#stow_resolved[@]} stow targets for restow of '$pkg'"
+            stow_sh::report "+" "restow $pkg (${#stow_resolved[@]} targets)"
+            ;;
+        unstow)
+            stow_sh::log debug 1 "Resolved ${#unstow_resolved[@]} targets for unstow of '$pkg'"
+            stow_sh::report "-" "unstow $pkg (${#unstow_resolved[@]} targets)"
+            ;;
+        stow)
+            stow_sh::log debug 1 "Resolved ${#stow_resolved[@]} targets for stow of '$pkg'"
+            stow_sh::report "+" "stow $pkg (${#stow_resolved[@]} targets)"
+            ;;
+    esac
+
+    local status=0
+    if [[ "$op" != stow ]]; then
+        stow_sh::unstow_package "$pkg_dir" "$target_dir" "${unstow_resolved[@]}" || status=1
+    fi
+    if [[ "$op" != unstow ]]; then
+        stow_sh::stow_package "$pkg_dir" "$target_dir" "${stow_resolved[@]}" || status=1
+
+        # A stow can change the package directory: --adopt moves files in,
+        # and a stale unfold moves files out. Drop the cached resolution, so
+        # a later operation on the same package scans it again. One package
+        # can appear under both -R and -S. The single quotes keep unset from
+        # evaluating command substitutions in the directory name.
+        if [[ "$_stow_sh_pkg_mutated" == true ]] && ! stow_sh::is_dry_run; then
+            unset '_stow_sh_resolve_cache[fold:$pkg_dir]' '_stow_sh_resolve_cache[no-fold:$pkg_dir]'
+        fi
+    fi
+    return "$status"
+}
+
 # Run every stow/unstow/restow operation once over the resolved package
 # lists. Reads package lists via the args getters and fold barriers from the
 # global _stow_sh_barrier_flags array, so it is self-contained and can be
@@ -179,122 +249,26 @@ stow_sh::__resolve_package_cached() {
 # Returns: 0 if all operations succeeded, 1 if any had an unresolved conflict
 stow_sh::__apply_operations() {
     local target_dir="$1"
-
-    local -a stow_packages unstow_packages restow_packages
-    mapfile -t stow_packages < <(stow_sh::get_stow_packages)
-    mapfile -t unstow_packages < <(stow_sh::get_unstow_packages)
-    mapfile -t restow_packages < <(stow_sh::get_restow_packages)
-
     local had_error=false
+    local op pkg_dir
+    local -a packages
 
-    # --- Restow: unstow then stow ---
-    local pkg_dir
-    for pkg_dir in "${restow_packages[@]}"; do
-        [[ -z "$pkg_dir" ]] && continue
-        local pkg="${pkg_dir##*/}"
-        stow_sh::log debug 1 "Restowing package: $pkg"
-
-        # Unstow phase: skip folding (let __remove_link handle filesystem state)
-        local -a unstow_resolved
-        if stow_sh::__resolve_package_cached --no-fold _stow_sh_barrier_flags "$pkg_dir"; then
-            if [[ -n "$_stow_sh_resolved" ]]; then
-                mapfile -t unstow_resolved <<< "$_stow_sh_resolved"
-            else
-                unstow_resolved=()
-            fi
-        else
-            had_error=true
-            continue
-        fi
-
-        # Stow phase: use fold logic for optimal symlinks
-        local -a stow_resolved
-        if stow_sh::__resolve_package_cached _stow_sh_barrier_flags "$pkg_dir"; then
-            if [[ -n "$_stow_sh_resolved" ]]; then
-                mapfile -t stow_resolved <<< "$_stow_sh_resolved"
-            else
-                stow_resolved=()
-            fi
-        else
-            had_error=true
-            continue
-        fi
-
-        stow_sh::log debug 1 "Resolved ${#unstow_resolved[@]} unstow + ${#stow_resolved[@]} stow targets for restow of '$pkg'"
-        stow_sh::report "+" "restow $pkg (${#stow_resolved[@]} targets)"
-
-        stow_sh::unstow_package "$pkg_dir" "$target_dir" "${unstow_resolved[@]}" || had_error=true
-        stow_sh::stow_package "$pkg_dir" "$target_dir" "${stow_resolved[@]}" || had_error=true
-
-        # Two operations change a package directory. --adopt moves files in,
-        # and a stale unfold moves files out. Drop the cached resolution, so
-        # a later operation on the same package scans it again. One package
-        # can appear under both -R and -S.
-        if [[ "$_stow_sh_pkg_mutated" == true ]] && ! stow_sh::is_dry_run; then
-            unset "_stow_sh_resolve_cache[fold:$pkg_dir]" "_stow_sh_resolve_cache[no-fold:$pkg_dir]"
-        fi
-    done
-
-    # --- Unstow ---
-    for pkg_dir in "${unstow_packages[@]}"; do
-        [[ -z "$pkg_dir" ]] && continue
-        local pkg="${pkg_dir##*/}"
-        stow_sh::log debug 1 "Unstowing package: $pkg"
-
-        local -a resolved
-        if stow_sh::__resolve_package_cached --no-fold _stow_sh_barrier_flags "$pkg_dir"; then
-            if [[ -n "$_stow_sh_resolved" ]]; then
-                mapfile -t resolved <<< "$_stow_sh_resolved"
-            else
-                resolved=()
-            fi
-        else
-            had_error=true
-            continue
-        fi
-
-        stow_sh::log debug 1 "Resolved ${#resolved[@]} targets for unstow of '$pkg'"
-        stow_sh::report "-" "unstow $pkg (${#resolved[@]} targets)"
-
-        stow_sh::unstow_package "$pkg_dir" "$target_dir" "${resolved[@]}" || had_error=true
-    done
-
-    # --- Stow ---
-    for pkg_dir in "${stow_packages[@]}"; do
-        [[ -z "$pkg_dir" ]] && continue
-        local pkg="${pkg_dir##*/}"
-        stow_sh::log debug 1 "Stowing package: $pkg"
-
-        local -a resolved
-        if stow_sh::__resolve_package_cached _stow_sh_barrier_flags "$pkg_dir"; then
-            if [[ -n "$_stow_sh_resolved" ]]; then
-                mapfile -t resolved <<< "$_stow_sh_resolved"
-            else
-                resolved=()
-            fi
-        else
-            had_error=true
-            continue
-        fi
-
-        stow_sh::log debug 1 "Resolved ${#resolved[@]} targets for stow of '$pkg'"
-        stow_sh::report "+" "stow $pkg (${#resolved[@]} targets)"
-
-        stow_sh::stow_package "$pkg_dir" "$target_dir" "${resolved[@]}" || had_error=true
-
-        # See the restow loop. --adopt and a stale unfold change the package.
-        if [[ "$_stow_sh_pkg_mutated" == true ]] && ! stow_sh::is_dry_run; then
-            unset "_stow_sh_resolve_cache[fold:$pkg_dir]" "_stow_sh_resolve_cache[no-fold:$pkg_dir]"
-        fi
+    for op in restow unstow stow; do
+        mapfile -t packages < <("stow_sh::get_${op}_packages")
+        for pkg_dir in "${packages[@]}"; do
+            [[ -z "$pkg_dir" ]] && continue
+            stow_sh::__apply_package "$op" "$pkg_dir" "$target_dir" || had_error=true
+        done
     done
 
     [[ "$had_error" == true ]] && return 1
     return 0
 }
 
+# Top-level entry point: parse → setup → resolve → stow/unstow/restow.
 main() {
     stow_sh::parse_args "$@"
-    stow_sh::log_setup "$(stow_sh::get_color_mode)" "$(stow_sh::get_debug)"
+    stow_sh::log_setup "$(stow_sh::get_color_mode)" "$_stow_sh_debug_level"
     stow_sh::log debug 3 "Raw args: $*"
 
     stow_sh::log debug 2 "Setting up paths..."
