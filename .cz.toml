@@ -4,6 +4,8 @@ version = "0.20.0"
 # Stay in 0.x: breaking changes bump the minor version, not to 1.0.0.
 major_version_zero = true
 tag_format = "v$version"
+# cz bump writes CHANGELOG.md into the bump commit that it tags.
+update_changelog_on_bump = true
 bump_message = "chore: bump version $current_version → $new_version"
 version_files = [
     "src/version.sh:STOW_SH_VERSION",

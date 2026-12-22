@@ -97,13 +97,9 @@ toc: ## Regenerate the README table of contents
 clean: ## Remove build output
 	$(RMDIR) "$(DIST)"
 
-release: ## Clean tree → hooks → lint → test → cz bump → changelog → tag
+release: ## Clean tree → hooks → lint → test → cz bump (changelog + tag)
 	$(call require,cz,Install commitizen.)
 	@test -z "$$(git status --porcelain)" || { echo >&2 "ERROR: working tree is not clean."; exit 1; }
 	@$(MAKE) --no-print-directory hooks lint test
 	@cz bump
-	@cz changelog
-	@ver=$$(git tag --sort=-creatordate | head -1); \
-	git add CHANGELOG.md && git commit --amend --no-edit && \
-	git tag -d "$$ver" && git tag "$$ver" && \
-	printf '\nRelease %s ready. Push with:\n  git push && git push --tags\n' "$$ver"
+	@printf '\nRelease %s ready. Push with:\n  git push && git push --tags\n' "$$(git describe --tags --abbrev=0)"
