@@ -150,12 +150,36 @@ parse_no_git() {
 # --- Ignore patterns ---
 
 @test "parse_args: -i adds regex ignore patterns" {
-    parse_no_git -i 'README.*' 'LICENSE' -S pkg
+    parse_no_git -i 'README.*' -i 'LICENSE' -S pkg
     local -a pats
     mapfile -t pats < <(stow_sh::get_ignore)
     [[ ${#pats[@]} -eq 2 ]]
     [[ "${pats[0]}" == "README.*" ]]
     [[ "${pats[1]}" == "LICENSE" ]]
+}
+
+@test "parse_args: -i takes one pattern, the next word is a package" {
+    parse_no_git -D -i 'README.*' vim
+    local -a pats pkgs
+    mapfile -t pats < <(stow_sh::get_ignore)
+    mapfile -t pkgs < <(stow_sh::get_unstow_packages)
+    [[ ${#pats[@]} -eq 1 && "${pats[0]}" == "README.*" ]]
+    [[ ${#pkgs[@]} -eq 1 && "${pkgs[0]}" == "vim" ]]
+}
+
+@test "parse_args: -I takes one pattern, the next word is a package" {
+    parse_no_git -D -I '*.md' vim
+    local -a pats pkgs
+    mapfile -t pats < <(stow_sh::get_ignore_glob)
+    mapfile -t pkgs < <(stow_sh::get_unstow_packages)
+    [[ ${#pats[@]} -eq 1 && "${pats[0]}" == "*.md" ]]
+    [[ ${#pkgs[@]} -eq 1 && "${pkgs[0]}" == "vim" ]]
+}
+
+@test "parse_args: -i without a pattern is an error" {
+    run stow_sh::parse_args -G -S pkg -i
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"requires a value"* ]]
 }
 
 @test "parse_args: --ignore= adds regex ignore pattern" {
@@ -166,7 +190,7 @@ parse_no_git() {
 }
 
 @test "parse_args: -I adds glob ignore patterns" {
-    parse_no_git -I '*.md' '*.txt' -S pkg
+    parse_no_git -I '*.md' -I '*.txt' -S pkg
     local -a pats
     mapfile -t pats < <(stow_sh::get_ignore_glob)
     [[ ${#pats[@]} -eq 2 ]]

@@ -132,8 +132,8 @@ Directories:
 
 Filtering:
   -g, --git / -G, --no-git    Honour .gitignore (default: on inside a git repo)
-  -i, --ignore REGEX ...      Skip paths matching a regex
-  -I, --ignore-glob GLOB ...  Skip paths matching a glob
+  -i, --ignore REGEX          Skip paths matching a regex (repeatable)
+  -I, --ignore-glob GLOB      Skip paths matching a glob (repeatable)
 
 Folding & naming:
   --no-folding                Link every file individually

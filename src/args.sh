@@ -113,9 +113,10 @@ Filtering:
   -g, --git                 Use .gitignore rules to skip ignored files
   -G, --no-git              Disable git-aware filtering
                             (default: auto-detect based on git repo)
-  -i, --ignore REGEX ...    Skip files matching regex pattern(s)
-  -I, --ignore-glob GLOB ...
-                            Skip files matching glob pattern(s)
+  -i, --ignore REGEX        Skip files matching a regex pattern
+  -I, --ignore-glob GLOB    Skip files matching a glob pattern
+                            (each takes one pattern; repeat the option
+                            for more)
 
   A .stowignore file in a package directory can list glob patterns
   (one per line) to permanently exclude files and directories. A leading
@@ -194,23 +195,6 @@ stow_sh::__add_packages() {
     for pkg in "$@"; do
         _packages+=("$pkg")
         stow_sh::log debug 2 "Added $op target: $pkg"
-    done
-}
-
-# Append the leading non-option arguments to the named array.
-#
-# Usage: stow_sh::__collect_values array_name label [arg ...]
-# Sets: REPLY to the number of arguments consumed
-stow_sh::__collect_values() {
-    local -n _values="$1"
-    local label="$2"
-    shift 2
-    REPLY=0
-    while [[ $# -gt 0 && "$1" != -* ]]; do
-        _values+=("$1")
-        stow_sh::log debug 2 "Added $label: $1"
-        REPLY=$((REPLY + 1))
-        shift
     done
 }
 
@@ -345,9 +329,10 @@ stow_sh::parse_args() {
                 shift
                 ;;
             -i | --ignore)
-                shift
-                stow_sh::__collect_values _stow_sh_ignore "ignore pattern" "$@"
-                shift "$REPLY"
+                stow_sh::__require_value "$1" "${2:-}"
+                _stow_sh_ignore+=("$2")
+                stow_sh::log debug 2 "Added ignore pattern: $2"
+                shift 2
                 ;;
             --ignore=*)
                 _stow_sh_ignore+=("${1#*=}")
@@ -355,9 +340,10 @@ stow_sh::parse_args() {
                 shift
                 ;;
             -I | --ignore-glob)
-                shift
-                stow_sh::__collect_values _stow_sh_ignore_glob "ignore-glob pattern" "$@"
-                shift "$REPLY"
+                stow_sh::__require_value "$1" "${2:-}"
+                _stow_sh_ignore_glob+=("$2")
+                stow_sh::log debug 2 "Added ignore-glob pattern: $2"
+                shift 2
                 ;;
             --ignore-glob=*)
                 _stow_sh_ignore_glob+=("${1#*=}")
