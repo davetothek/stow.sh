@@ -2154,3 +2154,45 @@ assert_aborts_unchanged() {
     [[ "$output" == *"WOULD unlink $TARGET_DIR/app"* ]]
     [ "$(grep -c "WOULD link $TARGET_DIR/app " <<< "$output")" -eq 1 ]
 }
+
+@test "integration: unstow and restow accept a link to another variant" {
+    local pkg="$SOURCE_DIR/pkg" op
+    mkdir -p "$pkg/app##!extension" "$pkg/app##extension" "$pkg/app##no"
+    echo "no" | tee "$pkg/.rc##no" "$pkg/.rc##!extension" "$pkg/app##no/f" "$pkg/app##!extension/f" > /dev/null
+    echo "yes" | tee "$pkg/.rc##extension" "$pkg/app##extension/f" > /dev/null
+    "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -S pkg
+    [ -L "$TARGET_DIR/app" ]
+
+    run "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -R pkg
+    [ "$status" -eq 0 ]
+    [ "$(cat "$TARGET_DIR/.rc")" = "yes" ]
+    [ "$(cat "$TARGET_DIR/app/f")" = "yes" ]
+
+    run "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -D pkg
+    [ "$status" -eq 0 ]
+    [ -z "$(ls -A "$TARGET_DIR")" ]
+}
+
+@test "integration: restow moves a link to the variant that is now true" {
+    local pkg="$SOURCE_DIR/pkg"
+    mkdir -p "$pkg"
+    echo "old" > "$pkg/.rc##no"
+    echo "new" > "$pkg/.rc##extension"
+    ln -s "../dotfiles/pkg/.rc##no" "$TARGET_DIR/.rc"
+
+    run "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -R pkg
+    [ "$status" -eq 0 ]
+    [ "$(cat "$TARGET_DIR/.rc")" = "new" ]
+}
+
+@test "integration: unstow refuses a link to another path of the package" {
+    mkdir -p "$SOURCE_DIR/pkg"
+    echo "a" > "$SOURCE_DIR/pkg/.a"
+    echo "b" > "$SOURCE_DIR/pkg/.b"
+    ln -s "../dotfiles/pkg/.b" "$TARGET_DIR/.a"
+
+    run "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -D pkg
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"Cannot unstow: '$TARGET_DIR/.a' points to"* ]]
+    [ -L "$TARGET_DIR/.a" ]
+}

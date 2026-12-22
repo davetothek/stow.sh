@@ -356,7 +356,7 @@ stow_sh::unstow_package() {
         local link_path="${target_dir%/}/$_stow_sh_link_rel"
         local source_path="$pkg_dir/$target"
 
-        stow_sh::__remove_link "$source_path" "$link_path" "$target_dir" || had_error=true
+        stow_sh::__remove_link "$source_path" "$link_path" "$pkg_dir" "$target_dir" || had_error=true
     done
 
     if [[ "$had_error" == true ]]; then
@@ -1043,16 +1043,31 @@ stow_sh::__create_link() {
     return 0
 }
 
+# Check if a link belongs to the package under its own path: it points to a
+# path in the package that maps to this link path. That holds for each variant
+# of a file (.rc##os.linux, .rc##os.darwin), whichever one the link points to.
+#
+# Usage: stow_sh::__is_own_link link_target link_path pkg_dir target_dir
+#   link_target — canonical path that the link points to
+# Returns: 0 if the link belongs to the package, 1 otherwise
+stow_sh::__is_own_link() {
+    local pkg_dir="$3"
+    [[ "$1" != "$pkg_dir" ]] && stow_sh::__is_within "$1" "$pkg_dir" || return 1
+    stow_sh::__link_rel "${1#"$pkg_dir"/}"
+    [[ "$2" == "${4%/}/$_stow_sh_link_rel" ]]
+}
+
 # Remove the fold point that covers a link path, if an ancestor directory is
 # one. The ancestor symlink covers each file below it, so the first file
 # removes it, and the later files find it in _stow_sh_handled_ancestors.
 #
-# Usage: stow_sh::__remove_covering_fold source_path link_path target_dir
+# Usage: stow_sh::__remove_covering_fold source_path link_path pkg_dir target_dir
 # Returns: 0 on success, 1 if no ancestor covers link_path or the removal fails
 stow_sh::__remove_covering_fold() {
     local source_path="$1"
     local link_path="$2"
-    local target_dir="$3"
+    local pkg_dir="$3"
+    local target_dir="$4"
 
     # Computed on the first symlink ancestor only: the common case (ancestor
     # already handled) then costs zero forks.
@@ -1069,14 +1084,16 @@ stow_sh::__remove_covering_fold() {
             ancestor_target="$(readlink -f "$dir")"
             [[ -n "$canonical_source" ]] || canonical_source="$(readlink -f "$source_path")"
             # The ancestor covers this file if its resolved target is a
-            # prefix of the file's source (both canonical).
-            if [[ "$canonical_source" == "$ancestor_target"/* ]]; then
+            # prefix of the file's source (both canonical), or if it is
+            # another variant of the same directory.
+            if [[ "$canonical_source" == "$ancestor_target"/* ]] ||
+                stow_sh::__is_own_link "$ancestor_target" "$dir" "$pkg_dir" "$target_dir"; then
                 _stow_sh_handled_ancestors["$dir"]=1
                 # The sweep of a restow decided on this fold point: it keeps
                 # it, or a dry-run still sees one that comes apart.
                 [[ -n "${_stow_sh_unfolded_folds[$dir]+set}" ]] && return 0
                 stow_sh::log debug 1 "Removing ancestor fold point: '$dir' (covers '$link_path')"
-                stow_sh::__remove_link "$ancestor_target" "$dir" "$target_dir"
+                stow_sh::__remove_link "$ancestor_target" "$dir" "$pkg_dir" "$target_dir"
                 return
             fi
         fi
@@ -1087,19 +1104,21 @@ stow_sh::__remove_covering_fold() {
     return 1
 }
 
-# Remove a single symlink if it points to the expected source.
+# Remove a single symlink if it points to the expected source, or to another
+# variant of it in the package.
 #
 # After removal, cleans up empty parent directories up to (but not
 # including) target_dir. A real directory where the source is a directory too
 # is an auto-unfolded fold point: each child is removed on its own.
 #
-# Usage: stow_sh::__remove_link expected_source link_path target_dir
+# Usage: stow_sh::__remove_link expected_source link_path pkg_dir target_dir
 # Returns: 0 on success, 1 if the link doesn't point where expected or a
 #          command failed
 stow_sh::__remove_link() {
     local expected_source="$1"
     local link_path="$2"
-    local target_dir="$3"
+    local pkg_dir="$3"
+    local target_dir="$4"
 
     # A claimed path holds a link again after its deletion.
     if [[ -z "${_stow_sh_claims[$link_path]+set}" ]] && stow_sh::__is_vacated "$link_path"; then
@@ -1114,10 +1133,10 @@ stow_sh::__remove_link() {
         fi
         if [[ -d "$expected_source" && -d "$link_path" ]]; then
             stow_sh::log debug 1 "Auto-unfolding unstow: '$link_path' is a real directory, removing children"
-            stow_sh::__each_child stow_sh::__remove_link "$expected_source" "$link_path" "$target_dir"
+            stow_sh::__each_child stow_sh::__remove_link "$expected_source" "$link_path" "$pkg_dir" "$target_dir"
             return
         fi
-        stow_sh::__remove_covering_fold "$expected_source" "$link_path" "$target_dir"
+        stow_sh::__remove_covering_fold "$expected_source" "$link_path" "$pkg_dir" "$target_dir"
         return
     fi
 
@@ -1134,7 +1153,8 @@ stow_sh::__remove_link() {
         local actual_target canonical_source
         actual_target="$(readlink -f "$link_path")"
         canonical_source="$(readlink -f "$expected_source")"
-        if [[ "$actual_target" != "$canonical_source" ]]; then
+        if [[ "$actual_target" != "$canonical_source" ]] &&
+            ! stow_sh::__is_own_link "$actual_target" "$link_path" "$pkg_dir" "$target_dir"; then
             stow_sh::log error "Cannot unstow: '$link_path' points to '$actual_target', not '$canonical_source'"
             return 1
         fi
