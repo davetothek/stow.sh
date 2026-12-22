@@ -71,12 +71,11 @@ hooks: ## Install git hooks (commit-msg format, pre-commit lint + test)
 	@$(INSTALL) -m 755 hooks/* .git/hooks/
 	@echo "Git hooks installed."
 
-lint: ## shellcheck (required) + shfmt diff (advisory)
+lint: ## shellcheck + shfmt diff (both required)
 	$(call require,shellcheck,Install shellcheck.)
+	$(call require,shfmt,Install shfmt.)
 	shellcheck $(SHELL_SOURCES) $(HOOK_SOURCES)
-	@# The tree is not yet fully shfmt-clean, so a diff is a hint, not a failure.
-	@if command -v shfmt >/dev/null 2>&1; then shfmt -d $(SHELL_SOURCES) || true; \
-	else echo "shfmt not found — skipping format check."; fi
+	shfmt -d $(SHELL_SOURCES)
 
 fmt: ## Format shell sources in place with shfmt
 	$(call require,shfmt,Install shfmt.)

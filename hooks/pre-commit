@@ -26,15 +26,20 @@ unset GIT_ALTERNATE_OBJECT_DIRECTORIES
 
 status=0
 
-# Run a make target, or warn and skip it when its tool is not installed.
-# The Makefile defines what each target covers.
+# Run a make target, or warn and skip it when one of its tools is not
+# installed. The Makefile defines what each target covers.
+#
+# Usage: stow_sh::run_target target tool [tool ...]
 stow_sh::run_target() {
-    local target="$1" tool="$2"
+    local target="$1" tool
+    shift
 
-    if ! command -v make > /dev/null 2>&1 || ! command -v "$tool" > /dev/null 2>&1; then
-        echo >&2 "pre-commit: WARNING — make or $tool not found, skipping 'make $target'."
-        return 0
-    fi
+    for tool in make "$@"; do
+        if ! command -v "$tool" > /dev/null 2>&1; then
+            echo >&2 "pre-commit: WARNING — $tool not found, skipping 'make $target'."
+            return 0
+        fi
+    done
 
     echo "pre-commit: running make $target..."
     if ! make --no-print-directory "$target"; then
@@ -43,7 +48,7 @@ stow_sh::run_target() {
     fi
 }
 
-stow_sh::run_target lint shellcheck
+stow_sh::run_target lint shellcheck shfmt
 stow_sh::run_target test bats
 
 if [[ "$status" -ne 0 ]]; then
