@@ -2907,3 +2907,70 @@ _snapshot() {
     [ "$status" -eq 0 ]
     [ "$(cat "$TARGET_DIR/d")" = "b" ]
 }
+
+@test "integration: unstow removes a fold point whose directory is fully filtered" {
+    local before
+    mkdir -p "$SOURCE_DIR/pkg/up/d" "$SOURCE_DIR/other/up"
+    echo "f" > "$SOURCE_DIR/pkg/up/d/f"
+    echo "o" > "$SOURCE_DIR/other/up/o"
+    "$STOW_SH" -G --no-xdg --no-folding -d "$SOURCE_DIR" -t "$TARGET_DIR" -S other
+    "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -S pkg
+    [ -L "$TARGET_DIR/up/d" ]
+    # The application state is reachable through the fold point only.
+    echo "state" > "$TARGET_DIR/up/d/state"
+    echo "up/d" > "$SOURCE_DIR/pkg/.stowignore"
+    before="$(_snapshot)"
+
+    run "$STOW_SH" -G --no-xdg -n -d "$SOURCE_DIR" -t "$TARGET_DIR" -D pkg
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"WOULD unlink $TARGET_DIR/up/d"* ]]
+    [[ "$output" == *"stay in the package at '$SOURCE_DIR/pkg/up/d'"* ]]
+    [ "$(_snapshot)" = "$before" ]
+
+    run "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -D pkg
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"- $TARGET_DIR/up/d"* ]]
+    [ "$(grep -c "stay in the package" <<< "$output")" -eq 1 ]
+    [ ! -L "$TARGET_DIR/up/d" ]
+    [ "$(cat "$TARGET_DIR/up/o")" = "o" ]
+    [ "$(cat "$SOURCE_DIR/pkg/up/d/state")" = "state" ]
+    [ "$(cat "$SOURCE_DIR/pkg/up/d/f")" = "f" ]
+}
+
+@test "integration: unstow makes room with a fully filtered fold point" {
+    mkdir -p "$SOURCE_DIR/a/d" "$SOURCE_DIR/b"
+    echo "f" > "$SOURCE_DIR/a/d/f"
+    echo "b" > "$SOURCE_DIR/b/d"
+    "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -S a
+    echo "d" > "$SOURCE_DIR/a/.stowignore"
+
+    run "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -D a -S b
+    [ "$status" -eq 0 ]
+    [ "$(cat "$TARGET_DIR/d")" = "b" ]
+}
+
+@test "integration: unstow leaves a link of the user beside a fully filtered directory" {
+    mkdir -p "$SOURCE_DIR/pkg/d" "$SOURCE_DIR/pkg/e"
+    echo "d" > "$SOURCE_DIR/pkg/d/f"
+    echo "e" > "$SOURCE_DIR/pkg/e/f"
+    printf 'd\ne\n' > "$SOURCE_DIR/pkg/.stowignore"
+    # The link name d belongs to another directory of the package.
+    ln -s ../dotfiles/pkg/e "$TARGET_DIR/d"
+
+    run "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -D pkg
+    [ "$status" -eq 0 ]
+    [ "$(readlink "$TARGET_DIR/d")" = "../dotfiles/pkg/e" ]
+}
+
+@test "integration: unstow removes the stale fold point that a restow of the run keeps" {
+    mkdir -p "$SOURCE_DIR/pkg/d"
+    echo "f" > "$SOURCE_DIR/pkg/d/f"
+    echo "g" > "$SOURCE_DIR/pkg/d/g"
+    "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -S pkg
+    echo "g" > "$SOURCE_DIR/pkg/.stowignore"
+
+    run "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -R pkg -D pkg
+    [ "$status" -eq 0 ]
+    [ ! -L "$TARGET_DIR/d" ]
+    [ -f "$SOURCE_DIR/pkg/d/g" ]
+}

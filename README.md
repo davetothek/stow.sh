@@ -359,7 +359,8 @@ expects it. Safeguards:
   are indistinguishable); the fold point stays, with a warning.
 
 A fold whose *entire* directory became ignored is found too, by a sweep of the
-package's directories. A bare `-D` does not sweep. A `##` file is package
+package's directories. `-D` removes such a fold too. An unstow moves nothing,
+so the files stay in the package, and a warning names the directory. A `##` file is package
 content whether or not its condition passes, so it never moves. `--dry-run`
 shows every unfold and move. This makes
 `mkdir -p` lines in bootstrap scripts, there only to stop a directory folding,
