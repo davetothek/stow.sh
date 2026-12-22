@@ -2368,3 +2368,94 @@ assert_aborts_unchanged() {
     done
     [ -z "$(ls -A "$TARGET_DIR")" ]
 }
+
+# ============================================================
+# Annotated entries in a folded directory
+# ============================================================
+
+# Set up a folded package: app/conf, committed if $1 is "git".
+_fold_app() {
+    mkdir -p "$SOURCE_DIR/pkg/app"
+    echo "conf" > "$SOURCE_DIR/pkg/app/conf"
+    if [[ "$1" == git ]]; then
+        git -C "$SOURCE_DIR" init -q
+        git -C "$SOURCE_DIR" add -A
+    fi
+    "$STOW_SH" --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -S pkg
+    [ -L "$TARGET_DIR/app" ]
+}
+
+@test "integration: an annotated file added to a fold point is linked, not evicted" {
+    local op repo state
+    for op in -S -R; do
+        for state in untracked tracked nogit; do
+            repo=git
+            [[ "$state" == nogit ]] && repo=nogit
+            _fold_app "$repo"
+            echo "local" > "$SOURCE_DIR/pkg/app/local##extension"
+            [[ "$state" == tracked ]] && git -C "$SOURCE_DIR" add -A
+
+            run "$STOW_SH" --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" "$op" pkg
+            [ "$status" -eq 0 ]
+            [[ "$output" != *evict* ]]
+            [ ! -L "$TARGET_DIR/app" ]
+            [ "$(ls -A "$TARGET_DIR/app")" = $'conf\nlocal' ]
+            [ "$(readlink "$TARGET_DIR/app/local")" = "../../dotfiles/pkg/app/local##extension" ]
+            [ -f "$SOURCE_DIR/pkg/app/local##extension" ]
+            rm -rf "$SOURCE_DIR" "$TARGET_DIR"
+            mkdir -p "$SOURCE_DIR" "$TARGET_DIR"
+        done
+    done
+}
+
+@test "integration: an annotated entry with a failed condition stays in the package" {
+    local op repo flag
+    for op in -S -R; do
+        for repo in git nogit; do
+            for flag in --no-xdg --no-folding; do
+                _fold_app "$repo"
+                mkdir -p "$SOURCE_DIR/pkg/app/d##no"
+                echo "x" > "$SOURCE_DIR/pkg/app/d##no/x"
+                echo "y" > "$SOURCE_DIR/pkg/app/y##no"
+
+                run "$STOW_SH" --no-xdg "$flag" -d "$SOURCE_DIR" -t "$TARGET_DIR" "$op" pkg
+                [ "$status" -eq 0 ]
+                [ ! -L "$TARGET_DIR/app" ]
+                [ "$(ls -A "$TARGET_DIR/app")" = "conf" ]
+                [ -f "$SOURCE_DIR/pkg/app/d##no/x" ]
+                [ -f "$SOURCE_DIR/pkg/app/y##no" ]
+                rm -rf "$SOURCE_DIR" "$TARGET_DIR"
+                mkdir -p "$SOURCE_DIR" "$TARGET_DIR"
+            done
+        done
+    done
+}
+
+@test "integration: application state beside annotated entries is evicted" {
+    _fold_app git
+    mkdir -p "$SOURCE_DIR/pkg/app/d##extension"
+    echo "x" > "$SOURCE_DIR/pkg/app/d##extension/x"
+    echo "state" > "$SOURCE_DIR/pkg/app/d##extension/state"
+    echo "state" > "$SOURCE_DIR/.gitignore"
+
+    run "$STOW_SH" --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -S pkg
+    [ "$status" -eq 0 ]
+    [ "$(ls -A "$TARGET_DIR/app")" = $'conf\nd' ]
+    [ -L "$TARGET_DIR/app/d/x" ]
+    [ ! -L "$TARGET_DIR/app/d/state" ]
+    [ "$(cat "$TARGET_DIR/app/d/state")" = "state" ]
+    [ ! -e "$SOURCE_DIR/pkg/app/d##extension/state" ]
+}
+
+@test "integration: state at the link path of an annotated file aborts with no change" {
+    _fold_app git
+    echo "state" > "$SOURCE_DIR/pkg/app/local"
+    echo "ours" > "$SOURCE_DIR/pkg/app/local##extension"
+    echo "local" > "$SOURCE_DIR/.gitignore"
+
+    run "$STOW_SH" --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -S pkg
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"no changes made"* ]]
+    [ -L "$TARGET_DIR/app" ]
+    [ "$(cat "$SOURCE_DIR/pkg/app/local")" = "state" ]
+}

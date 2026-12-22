@@ -26,12 +26,17 @@
 # one process. Entries are invalidated whenever a link is removed or created.
 declare -gA _stow_sh_readlink_cache=()
 
-# Link paths this run plans to create, and their ancestor directories.
-# __plan_and_sweep builds both sets again for each package. __create_link reads
-# them to tell a planned fold point from a stale one. __unfold_stale_walk
-# reads them to tell package content from application state.
+# The plan of a run for one package. __plan_and_sweep builds the sets again for
+# each package.
+#
+# The first set holds the link paths. __create_link reads it to tell a planned
+# fold point from a stale one. The other two hold the package paths of the
+# targets and the ancestor directories of those. __unfold_stale_walk reads them
+# to tell package content from application state. A link path cannot answer that,
+# because annotated names (rc##os.linux, rc##no) and rc share one link path.
 declare -gA _stow_sh_planned_links=()
-declare -gA _stow_sh_planned_under=()
+declare -gA _stow_sh_planned_sources=()
+declare -gA _stow_sh_planned_source_dirs=()
 
 # Stale fold points that this pass handled, mapped to their outcome:
 # "unfolded", "kept", or "error". One fold point can cover many files, and a
@@ -326,16 +331,17 @@ stow_sh::__plan_and_sweep() {
     # plan keeps the targets that fail their conditions. A fold point with a
     # failed condition is no proof that the fold point is stale.
     _stow_sh_planned_links=()
-    _stow_sh_planned_under=()
+    _stow_sh_planned_sources=()
+    _stow_sh_planned_source_dirs=()
     _stow_sh_unfolded_folds=()
     _stow_sh_pkg_mutated=false
-    local _plan_target _plan_link
+    local _plan_target
     for _plan_target in "$@"; do
         [[ -z "$_plan_target" ]] && continue
         stow_sh::__link_rel "$_plan_target"
-        _plan_link="${target_dir%/}/$_stow_sh_link_rel"
-        _stow_sh_planned_links["$_plan_link"]=1
-        stow_sh::__mark_ancestors "$_plan_link" _stow_sh_planned_under "$target_dir"
+        _stow_sh_planned_links["${target_dir%/}/$_stow_sh_link_rel"]=1
+        _stow_sh_planned_sources["$pkg_dir/$_plan_target"]=1
+        stow_sh::__mark_ancestors "$pkg_dir/$_plan_target" _stow_sh_planned_source_dirs "$pkg_dir"
     done
 
     # Sweep for stale fold points before the link loop. The loop's own
@@ -526,7 +532,7 @@ stow_sh::__unfold_stale() {
     # A fold point that serves only planned files comes apart without a move,
     # so the eviction rules do not apply to it.
     local needs_evict=false
-    stow_sh::__has_unplanned "$source_dir" "$fold_link" && needs_evict=true
+    stow_sh::__has_unplanned "$source_dir" && needs_evict=true
 
     # --no-evict: keep the fold point and tell the user what it hides. The
     # files stay visible at the target through the symlink, so nothing
@@ -593,18 +599,16 @@ stow_sh::__unfold_stale() {
 
 # Check if a fold point serves an entry that the plan does not hold.
 #
-# Usage: stow_sh::__has_unplanned source_dir dest_dir
-#   dest_dir — link path that source_dir maps to
+# Usage: stow_sh::__has_unplanned source_dir
+#   source_dir — canonical path of a directory in the package
 # Returns: 0 if there is such an entry at any depth, 1 otherwise
 stow_sh::__has_unplanned() {
-    local entry dest
+    local entry
     stow_sh::__list_dir "$1"
     for entry in "${_stow_sh_entries[@]}"; do
-        stow_sh::__dotfiles_translate_var "${entry##*/}"
-        dest="$2/$_stow_sh_dtrans"
-        [[ -n "${_stow_sh_planned_links[$dest]+set}" ]] && continue
-        [[ -n "${_stow_sh_planned_under[$dest]+set}" && -d "$entry" && ! -L "$entry" ]] || return 0
-        stow_sh::__has_unplanned "$entry" "$dest" && return 0
+        [[ -n "${_stow_sh_planned_sources[$entry]+set}" ]] && continue
+        [[ -n "${_stow_sh_planned_source_dirs[$entry]+set}" ]] || return 0
+        stow_sh::__has_unplanned "$entry" && return 0
     done
     return 1
 }
@@ -613,10 +617,12 @@ stow_sh::__has_unplanned() {
 # run does not plan to link.
 #
 # The plan from stow_package gives three cases for each entry:
-#   * The entry is a planned link. Leave it. The target loop in stow_package
-#     creates it as a file link or as an inner fold point.
-#   * The entry holds planned links deeper down. Make the directory and walk
-#     into it. The run then also moves the unplanned entries beside them.
+#   * The entry is a planned target. Leave it. The target loop in stow_package
+#     creates it as a file link or as an inner fold point, or skips it if its
+#     conditions fail.
+#   * The entry holds planned targets deeper down. If it holds unplanned
+#     entries too, make the directory and walk into it to move them. If not,
+#     leave it to the target loop, which makes the directories it needs.
 #   * Neither case applies. This run links nothing in the entry, so the
 #     entry moves to the target.
 #
@@ -650,19 +656,21 @@ stow_sh::__unfold_stale_walk() {
         dest="$dest_dir/$_stow_sh_dtrans"
         rel="${rel_prefix}${rel_prefix:+/}$name"
 
-        [[ -n "${_stow_sh_planned_links[$dest]+set}" ]] && continue
+        [[ -n "${_stow_sh_planned_sources[$entry]+set}" ]] && continue
 
-        if [[ -n "${_stow_sh_planned_under[$dest]+set}" ]]; then
-            if [[ -d "$entry" && ! -L "$entry" ]]; then
-                if stow_sh::is_dry_run; then
-                    stow_sh::log debug 2 "WOULD mkdir '$dest' (unfold)"
-                elif ! mkdir -p "$dest"; then
-                    stow_sh::log error "Cannot create directory: '$dest'"
-                    had_error=true
-                    continue
-                fi
-                stow_sh::__unfold_stale_walk "$entry" "$dest" "$rel" || had_error=true
+        if [[ -n "${_stow_sh_planned_source_dirs[$entry]+set}" ]]; then
+            stow_sh::__has_unplanned "$entry" || continue
+            # The links below this directory use its name without annotation.
+            stow_sh::__link_rel "$name"
+            dest="$dest_dir/$_stow_sh_link_rel"
+            if stow_sh::is_dry_run; then
+                stow_sh::log debug 2 "WOULD mkdir '$dest' (unfold)"
+            elif ! mkdir -p "$dest"; then
+                stow_sh::log error "Cannot create directory: '$dest'"
+                had_error=true
+                continue
             fi
+            stow_sh::__unfold_stale_walk "$entry" "$dest" "$rel" || had_error=true
             continue
         fi
 
