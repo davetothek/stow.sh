@@ -169,3 +169,27 @@ assert_rel() {
     run stow_sh::__has_ancestor_in "/t/u/x/y" dirs "/t/u"
     [ "$status" -eq 1 ]
 }
+
+@test "__is_dir_empty does not list a directory again for each deletion" {
+    local dir="$BATS_TEST_TMPDIR/d" listings=0 i
+    mkdir "$dir"
+    touch "$dir"/f{1..9} "$dir/.hidden"
+    eval "original_$(declare -f stow_sh::__list_dir)"
+    stow_sh::__list_dir() {
+        listings=$((listings + 1))
+        original_stow_sh::__list_dir "$@"
+    }
+
+    for i in {1..9}; do
+        rm "$dir/f$i"
+        ! stow_sh::__is_dir_empty "$dir" || false
+    done
+    [ "$listings" -eq 1 ]
+
+    # A new entry counts, also after the remembered one is gone
+    ln -s nowhere "$dir/new"
+    rm "$dir/.hidden"
+    ! stow_sh::__is_dir_empty "$dir" || false
+    rm "$dir/new"
+    stow_sh::__is_dir_empty "$dir"
+}

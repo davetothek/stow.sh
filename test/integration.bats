@@ -2350,3 +2350,21 @@ assert_aborts_unchanged() {
     [[ "$output" == *"Cannot unstow: '$TARGET_DIR/.rc' is not a symlink"* ]]
     [ "$(cat "$TARGET_DIR/.rc")" = "user" ]
 }
+
+@test "integration: the number of readlink processes does not grow with the links" {
+    mkdir -p "$SOURCE_DIR/pkg" "$TEST_DIR/shim"
+    touch "$SOURCE_DIR"/pkg/f{1..40} "$SOURCE_DIR/pkg/-f"
+    printf '#!/bin/sh\necho x >> "%s"\nexec "%s" "$@"\n' \
+        "$TEST_DIR/calls" "$(command -v readlink)" > "$TEST_DIR/shim/readlink"
+    chmod +x "$TEST_DIR/shim/readlink"
+    "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -S pkg
+
+    local op
+    for op in -S -R -D; do
+        : > "$TEST_DIR/calls"
+        PATH="$TEST_DIR/shim:$PATH" run "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" "$op" pkg
+        [ "$status" -eq 0 ]
+        [ "$(wc -l < "$TEST_DIR/calls")" -lt 15 ]
+    done
+    [ -z "$(ls -A "$TARGET_DIR")" ]
+}

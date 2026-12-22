@@ -22,7 +22,8 @@
 
 # Cache of symlink contents (link_path → readlink output). The conflict
 # pre-flight and the apply pass read the same links; caching halves the
-# readlink forks. Entries are invalidated whenever a link is removed.
+# readlink forks, and __prime_readlink_cache reads the links of a package with
+# one process. Entries are invalidated whenever a link is removed or created.
 declare -gA _stow_sh_readlink_cache=()
 
 # Link paths this run plans to create, and their ancestor directories.
@@ -147,6 +148,36 @@ stow_sh::__readlink_cached() {
         _stow_sh_readlink="$(readlink "$p")"
         _stow_sh_readlink_cache["$p"]="$_stow_sh_readlink"
     fi
+}
+
+# Read the link of each target into the cache with one process, not with one
+# process for each link. If the output does not match the list, for example
+# because a link vanished, the cache stays as it is and __readlink_cached reads
+# each link on its own.
+#
+# Usage: stow_sh::__prime_readlink_cache target_dir target1 target2 ...
+stow_sh::__prime_readlink_cache() {
+    local target_dir="$1"
+    shift
+
+    local target link_path
+    local -a links=() contents=()
+    for target in "$@"; do
+        [[ -z "$target" ]] && continue
+        stow_sh::__link_rel "$target"
+        link_path="${target_dir%/}/$_stow_sh_link_rel"
+        [[ -L "$link_path" && -z "${_stow_sh_readlink_cache[$link_path]+x}" ]] && links+=("$link_path")
+    done
+    [[ ${#links[@]} -gt 0 ]] || return 0
+
+    mapfile -d '' -t contents < <(printf '%s\0' "${links[@]}" | xargs -0 readlink -z --)
+    [[ ${#contents[@]} -eq ${#links[@]} ]] || return 0
+
+    local i
+    for i in "${!links[@]}"; do
+        link_path="${links[i]}"
+        _stow_sh_readlink_cache["$link_path"]="${contents[i]}"
+    done
 }
 
 # Log "Already stowed" at debug level only.
@@ -324,6 +355,7 @@ stow_sh::__link_targets() {
     local -a resolved_targets=("$@")
 
     stow_sh::log debug 1 "Stowing ${#resolved_targets[@]} targets from '$pkg_dir' into '$target_dir'"
+    stow_sh::__prime_readlink_cache "$target_dir" "${resolved_targets[@]}"
 
     local had_error=false
     local target
@@ -370,6 +402,7 @@ stow_sh::unstow_package() {
     declare -gA _stow_sh_handled_ancestors=()
 
     stow_sh::log debug 1 "Unstowing ${#resolved_targets[@]} targets from '$pkg_dir' out of '$target_dir'"
+    stow_sh::__prime_readlink_cache "$target_dir" "${resolved_targets[@]}"
 
     local target
     for target in "${resolved_targets[@]}"; do
@@ -1147,6 +1180,7 @@ stow_sh::__create_link() {
         "+" "$link_path -> $rel_source" \
         ln -sT "$rel_source" "$link_path" || rc=$?
     [[ $rc -eq 1 ]] && return 1
+    [[ $rc -eq 0 ]] && unset '_stow_sh_readlink_cache[$link_path]'
     return 0
 }
 

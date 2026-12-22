@@ -131,12 +131,26 @@ stow_sh::__list_dir() {
     done
 }
 
+# One known entry for each directory that __is_dir_empty listed.
+declare -gA _stow_sh_dir_witness=()
+
 # Check if a directory is empty.
+#
+# A caller that deletes the entries of a directory one by one asks after each
+# deletion, and a full listing each time is quadratic. The function therefore
+# remembers one entry, and lists the directory again only when that entry is
+# gone. The last entry of the list is the one that a deletion in glob order
+# reaches last.
 #
 # Usage: stow_sh::__is_dir_empty /path/to/dir
 # Returns: 0 if empty, 1 if it has an entry or is not a directory
 stow_sh::__is_dir_empty() {
     [[ -d "$1" ]] || return 1
+    local witness="${_stow_sh_dir_witness[$1]:-}"
+    [[ -n "$witness" && (-e "$witness" || -L "$witness") ]] && return 1
+
     stow_sh::__list_dir "$1"
-    [[ ${#_stow_sh_entries[@]} -eq 0 ]]
+    [[ ${#_stow_sh_entries[@]} -eq 0 ]] && return 0
+    _stow_sh_dir_witness["$1"]="${_stow_sh_entries[-1]}"
+    return 1
 }
