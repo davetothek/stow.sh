@@ -2196,3 +2196,28 @@ assert_aborts_unchanged() {
     [[ "$output" == *"Cannot unstow: '$TARGET_DIR/.a' points to"* ]]
     [ -L "$TARGET_DIR/.a" ]
 }
+
+@test "integration: unstow leaves the links that the same run made for another package" {
+    # a has a link, a directory, and a fold point where b has a file
+    mkdir -p "$SOURCE_DIR"/a/{dir,fold} "$SOURCE_DIR"/b/fold
+    echo "a" | tee "$SOURCE_DIR"/a/{.rc,dir/x,fold/x} > /dev/null
+    echo "b" | tee "$SOURCE_DIR"/b/{.rc,dir,fold/x} > /dev/null
+    touch "$SOURCE_DIR/a/dir/z##no"
+
+    run "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -R a -D b
+    [ "$status" -eq 0 ]
+    [ "$(cat "$TARGET_DIR/.rc")" = "a" ]
+    [ "$(cat "$TARGET_DIR/dir/x")" = "a" ]
+    [ "$(cat "$TARGET_DIR/fold/x")" = "a" ]
+}
+
+@test "integration: unstow finds a link of the same run through a user symlink" {
+    mkdir -p "$SOURCE_DIR/a/cfg" "$SOURCE_DIR/b/.config" "$TARGET_DIR/cfg"
+    echo "a" > "$SOURCE_DIR/a/cfg/rc"
+    echo "b" > "$SOURCE_DIR/b/.config/rc"
+    ln -s cfg "$TARGET_DIR/.config"
+
+    run "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -R a -D b
+    [ "$status" -eq 0 ]
+    [ "$(cat "$TARGET_DIR/cfg/rc")" = "a" ]
+}

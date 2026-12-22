@@ -716,6 +716,35 @@ stow_sh::__check_claims() {
     return 0
 }
 
+# Check if this pass gave a link path to a package other than pkg_dir: as a
+# link, as a path below a link, or as a directory where the source is a file.
+#
+# Usage: stow_sh::__is_claimed_by_other source_path link_path pkg_dir
+# Returns: 0 if another package holds the path, 1 otherwise
+stow_sh::__is_claimed_by_other() {
+    local claimed="${_stow_sh_claims[$2]:-}"
+    if [[ -z "$claimed" ]] && stow_sh::__has_ancestor_in "$2" _stow_sh_claims; then
+        claimed="${_stow_sh_claims[$_stow_sh_parent]}"
+    fi
+    if [[ -n "$claimed" ]]; then
+        ! stow_sh::__is_within "$claimed" "$3"
+        return
+    fi
+    [[ -n "${_stow_sh_claimed_under[$2]+set}" && ! -d "$1" ]]
+}
+
+# The same check for a link path below a foreign symlink, where the claims hold
+# the canonical path. It forks, so the callers use it only before an error.
+#
+# Usage: stow_sh::__is_alias_claimed_by_other source_path link_path pkg_dir
+stow_sh::__is_alias_claimed_by_other() {
+    [[ ${#_stow_sh_claims[@]} -gt 0 ]] || return 1
+    local canonical_dir
+    stow_sh::__parent_of "$2"
+    canonical_dir="$(readlink -f "$_stow_sh_parent")" || return 1
+    stow_sh::__is_claimed_by_other "$1" "${canonical_dir%/}/${2##*/}" "$3"
+}
+
 # Look for symlinks among the ancestor directories of a link path.
 #
 # A symlink into the package is a fold point from an earlier run. The plan of
@@ -1100,6 +1129,7 @@ stow_sh::__remove_covering_fold() {
         stow_sh::__parent_of "$dir"
         dir="$_stow_sh_parent"
     done
+    stow_sh::__is_alias_claimed_by_other "$source_path" "$link_path" "$pkg_dir" && return 0
     stow_sh::log error "Cannot unstow: '$link_path' is not a symlink"
     return 1
 }
@@ -1119,6 +1149,12 @@ stow_sh::__remove_link() {
     local link_path="$2"
     local pkg_dir="$3"
     local target_dir="$4"
+
+    # A link that this run made for another package is not a link to unstow.
+    if stow_sh::__is_claimed_by_other "$expected_source" "$link_path" "$pkg_dir"; then
+        stow_sh::log debug 1 "Already unstowed: '$link_path' belongs to another package in this run"
+        return 0
+    fi
 
     # A claimed path holds a link again after its deletion.
     if [[ -z "${_stow_sh_claims[$link_path]+set}" ]] && stow_sh::__is_vacated "$link_path"; then
@@ -1155,6 +1191,7 @@ stow_sh::__remove_link() {
         canonical_source="$(readlink -f "$expected_source")"
         if [[ "$actual_target" != "$canonical_source" ]] &&
             ! stow_sh::__is_own_link "$actual_target" "$link_path" "$pkg_dir" "$target_dir"; then
+            stow_sh::__is_alias_claimed_by_other "$expected_source" "$link_path" "$pkg_dir" && return 0
             stow_sh::log error "Cannot unstow: '$link_path' points to '$actual_target', not '$canonical_source'"
             return 1
         fi
