@@ -1965,3 +1965,132 @@ EOF
     [ -L "$TARGET_DIR/app/a" ]
     [ -L "$TARGET_DIR/app/sub/b" ]
 }
+
+# Run the conflict checks shared by the duplicate link path tests.
+# Usage: assert_aborts_unchanged expected_message args ...
+assert_aborts_unchanged() {
+    local message="$1"
+    shift
+    run "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" "$@"
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"$message"* ]]
+    [[ "$output" == *"no changes made"* ]]
+    [ -z "$(ls -A "$TARGET_DIR")" ]
+}
+
+@test "integration: two true variants of one path abort with zero changes" {
+    local pkg="$SOURCE_DIR/pkg"
+    mkdir -p "$pkg"
+    echo "0" > "$pkg/.aaa"
+    echo "1" > "$pkg/.rc##extension.a"
+    echo "2" > "$pkg/.rc##extension.b"
+
+    assert_aborts_unchanged "Conflict: both '$pkg/.rc##extension.a' and '$pkg/.rc##extension.b' map to '$TARGET_DIR/.rc'" -S pkg
+    assert_aborts_unchanged "Conflict: both" --force -S pkg
+}
+
+@test "integration: a variant with a false condition does not claim the path" {
+    mkdir -p "$SOURCE_DIR/pkg"
+    echo "1" > "$SOURCE_DIR/pkg/.rc##extension.a"
+    echo "2" > "$SOURCE_DIR/pkg/.rc##no"
+
+    run "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -S pkg
+    [ "$status" -eq 0 ]
+    [ "$(cat "$TARGET_DIR/.rc")" = "1" ]
+}
+
+@test "integration: two packages with one link path abort with zero changes" {
+    mkdir -p "$SOURCE_DIR/a" "$SOURCE_DIR/b"
+    echo "a" > "$SOURCE_DIR/a/.rc"
+    echo "b" > "$SOURCE_DIR/b/.rc"
+
+    local message="Conflict: both '$SOURCE_DIR/a/.rc' and '$SOURCE_DIR/b/.rc' map to '$TARGET_DIR/.rc'"
+    assert_aborts_unchanged "$message" -S a b
+    assert_aborts_unchanged "$message" --force -S a b
+    assert_aborts_unchanged "$message" -R a -S b
+}
+
+@test "integration: two packages with one fold point abort with zero changes" {
+    mkdir -p "$SOURCE_DIR/a/app" "$SOURCE_DIR/b/app"
+    echo "a" > "$SOURCE_DIR/a/app/a"
+    echo "b" > "$SOURCE_DIR/b/app/b"
+
+    assert_aborts_unchanged "map to '$TARGET_DIR/app'" -S a b
+}
+
+@test "integration: a link below a planned fold point aborts with zero changes" {
+    mkdir -p "$SOURCE_DIR/a/app" "$SOURCE_DIR/b/app"
+    echo "a" > "$SOURCE_DIR/a/app/a"
+    echo "b" > "$SOURCE_DIR/b/app/b"
+    echo "c" > "$SOURCE_DIR/b/app/c##no"
+
+    assert_aborts_unchanged "below the path '$TARGET_DIR/app' of '$SOURCE_DIR/a/app'" -S a b
+}
+
+@test "integration: a file over a planned directory aborts with zero changes" {
+    mkdir -p "$SOURCE_DIR/a/app" "$SOURCE_DIR/b"
+    echo "a" > "$SOURCE_DIR/a/app/a"
+    echo "c" > "$SOURCE_DIR/a/app/c##no"
+    echo "b" > "$SOURCE_DIR/b/app"
+
+    assert_aborts_unchanged "Conflict: '$SOURCE_DIR/b/app' maps to '$TARGET_DIR/app'" -S a b
+}
+
+@test "integration: a fold point over a planned directory links its children" {
+    mkdir -p "$SOURCE_DIR/a/app" "$SOURCE_DIR/b/app"
+    echo "a" > "$SOURCE_DIR/a/app/a"
+    echo "c" > "$SOURCE_DIR/a/app/c##no"
+    echo "b" > "$SOURCE_DIR/b/app/b"
+
+    run "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -S a b
+    [ "$status" -eq 0 ]
+    [ "$(cat "$TARGET_DIR/app/a")" = "a" ]
+    [ "$(cat "$TARGET_DIR/app/b")" = "b" ]
+
+    # In an existing directory too, where both packages auto-unfold
+    echo "b" > "$SOURCE_DIR/b/app/a"
+    run "$STOW_SH" -G --no-xdg --force -d "$SOURCE_DIR" -t "$TARGET_DIR" -S a b
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"map to '$TARGET_DIR/app/a'"* ]]
+    [ "$(cat "$TARGET_DIR/app/a")" = "a" ]
+}
+
+@test "integration: one place reached through a user symlink has one claim" {
+    mkdir -p "$SOURCE_DIR/a/.config" "$SOURCE_DIR/b/cfg" "$TARGET_DIR/cfg"
+    echo "a" > "$SOURCE_DIR/a/.config/rc"
+    echo "b" > "$SOURCE_DIR/b/cfg/rc"
+    ln -s cfg "$TARGET_DIR/.config"
+
+    run "$STOW_SH" -G --no-xdg --no-folding -d "$SOURCE_DIR" -t "$TARGET_DIR" -S a b
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"no changes made"* ]]
+    [ -z "$(ls -A "$TARGET_DIR/cfg")" ]
+}
+
+@test "integration: restow and stow of one package do not conflict" {
+    mkdir -p "$SOURCE_DIR/pkg/app"
+    echo "rc" > "$SOURCE_DIR/pkg/.rc"
+    echo "a" > "$SOURCE_DIR/pkg/app/a"
+
+    local i
+    for i in 1 2; do
+        run "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -R pkg -S pkg
+        [ "$status" -eq 0 ]
+        [ -L "$TARGET_DIR/.rc" ]
+        [ -L "$TARGET_DIR/app" ]
+    done
+}
+
+@test "integration: --no-folding opens a fold point for another package" {
+    mkdir -p "$SOURCE_DIR/a/app" "$SOURCE_DIR/b/app"
+    echo "a" > "$SOURCE_DIR/a/app/a"
+    echo "b" > "$SOURCE_DIR/b/app/b"
+    "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -S a
+    [ -L "$TARGET_DIR/app" ]
+
+    run "$STOW_SH" -G --no-xdg --no-folding -d "$SOURCE_DIR" -t "$TARGET_DIR" -S a b
+    [ "$status" -eq 0 ]
+    [ "$(cat "$TARGET_DIR/app/a")" = "a" ]
+    [ "$(cat "$TARGET_DIR/app/b")" = "b" ]
+    [ "$(ls "$SOURCE_DIR/a/app")" = "a" ]
+}

@@ -52,6 +52,21 @@ declare -g _stow_sh_fold_kept=false
 # main.sh then drops the cached resolution of that package.
 declare -g _stow_sh_pkg_mutated=false
 
+# Links that the current pass claims: link path → source. A pre-flight pass
+# creates nothing, so only this record shows that two targets, of one package
+# or of two, map to one link path. The second set holds the ancestor
+# directories of the claimed links. They are real directories after the pass.
+declare -gA _stow_sh_claims=()
+declare -gA _stow_sh_claimed_under=()
+
+# Start a pass over all packages: forget the claims of the pass before it.
+#
+# Usage: stow_sh::begin_pass
+stow_sh::begin_pass() {
+    _stow_sh_claims=()
+    _stow_sh_claimed_under=()
+}
+
 # Read a symlink's content (raw, not canonicalized) through the cache.
 # Sets _stow_sh_readlink.
 #
@@ -455,6 +470,8 @@ stow_sh::__unfold_stale() {
         stow_sh::__unfold_stale_walk "$source_dir" "$fold_link" "" || status=1
     fi
 
+    _stow_sh_claimed_under["$fold_link"]=1
+
     if [[ $status -ne 0 ]]; then
         _stow_sh_unfolded_folds["$fold_link"]="error"
         return 1
@@ -548,6 +565,7 @@ stow_sh::__unfold_stale_walk() {
                 had_error=true
                 continue
             fi
+            _stow_sh_claims["$dest"]="$entry"
             stow_sh::__relpath "$dest_dir" "$entry"
             rc=0
             # shellcheck disable=SC2154  # set by __relpath (path.sh)
@@ -575,6 +593,7 @@ stow_sh::__unfold_stale_walk() {
             had_error=true
             continue
         fi
+        _stow_sh_claims["$dest"]="$entry"
         rc=0
         stow_sh::__run_op \
             "evict: '$entry' -> '$dest'" \
@@ -620,6 +639,38 @@ stow_sh::__each_child() {
     return 0
 }
 
+# Check a link against the claims of this pass.
+#
+# Three cases are conflicts: the link path has another source, the link path
+# lies below a link to another source, and a file claims a path that has links
+# below it. A directory source in the last case is not a conflict, because it
+# auto-unfolds.
+#
+# Usage: stow_sh::__check_claims source_path link_path
+# Returns: 0 if the link fits the claims, 1 on a conflict
+stow_sh::__check_claims() {
+    local source_path="$1"
+    local link_path="$2"
+
+    local claimed="${_stow_sh_claims[$link_path]:-}"
+    if [[ -n "$claimed" && "$claimed" != "$source_path" ]]; then
+        stow_sh::log error "Conflict: both '$claimed' and '$source_path' map to '$link_path'"
+        return 1
+    fi
+    if [[ -n "${_stow_sh_claimed_under[$link_path]+set}" && ! -d "$source_path" ]]; then
+        stow_sh::log error "Conflict: '$source_path' maps to '$link_path', which holds other links of this run"
+        return 1
+    fi
+    if stow_sh::__has_ancestor_in "$link_path" _stow_sh_claims; then
+        claimed="${_stow_sh_claims[$_stow_sh_parent]}"
+        if ! stow_sh::__is_within "$source_path" "$claimed"; then
+            stow_sh::log error "Conflict: '$source_path' maps to '$link_path', below the path '$_stow_sh_parent' of '$claimed'"
+            return 1
+        fi
+    fi
+    return 0
+}
+
 # Look for symlinks among the ancestor directories of a link path.
 #
 # A symlink into the package is a fold point from an earlier run. The plan of
@@ -648,8 +699,11 @@ stow_sh::__each_child() {
 # Usage: stow_sh::__check_ancestors link_path pkg_dir target_dir
 # Sets: _stow_sh_ancestor_foreign — true if an ancestor is a foreign symlink.
 #           Textual and canonical parents of link_path then diverge.
-#       _stow_sh_ancestor_unfolded — true if an ancestor was a stale fold
-#           point. It becomes a real directory, so the two parents agree.
+#       _stow_sh_ancestor_canonical — link_path with its foreign ancestors
+#           resolved. Set only if there is one.
+#       _stow_sh_ancestor_unfolded — true if an ancestor is a stale fold
+#           point, of this package or of an earlier one in this pass. It
+#           becomes a real directory, so the two parents agree.
 # Returns: 0 to go on, 1 on an error, 2 if a fold point already serves link_path
 stow_sh::__check_ancestors() {
     local link_path="$1"
@@ -682,10 +736,16 @@ stow_sh::__check_ancestors() {
                     return 2
                 fi
                 _stow_sh_ancestor_unfolded=true
+            elif [[ -n "${_stow_sh_claimed_under[$dir]+set}" ]]; then
+                # A dry-run still sees a fold point that this pass takes apart.
+                _stow_sh_ancestor_unfolded=true
             elif [[ -n "$_stow_sh_source" ]] && stow_sh::__is_within "$ancestor_target" "$_stow_sh_source"; then
                 stow_sh::log error "Conflict: '$dir' is a fold point of another package (-> '$ancestor_target'), so '$link_path' cannot be created below it"
                 return 1
             else
+                # The nearest symlink gives the full canonical path.
+                [[ "$_stow_sh_ancestor_foreign" == true ]] \
+                    || _stow_sh_ancestor_canonical="$ancestor_target${link_path#"$dir"}"
                 _stow_sh_ancestor_foreign=true
             fi
         fi
@@ -843,12 +903,36 @@ stow_sh::__create_link() {
         return 1
     fi
 
+    stow_sh::__check_claims "$source_path" "$link_path" || return 1
+
     # The steps below return 0 to go on, 1 on a conflict, and 2 when nothing
     # is left to do for this link.
     local rc=0
     stow_sh::__check_ancestors "$link_path" "$pkg_dir" "$target_dir" || rc=$?
     [[ $rc -eq 2 ]] && return 0
     [[ $rc -ne 0 ]] && return 1
+
+    # Two link paths can name one place through a foreign symlink, so the
+    # claim uses the canonical path there.
+    local claim_path="$link_path"
+    if [[ "$_stow_sh_ancestor_foreign" == true ]]; then
+        claim_path="$_stow_sh_ancestor_canonical"
+        stow_sh::__check_claims "$source_path" "$claim_path" || return 1
+    fi
+
+    # A directory that meets a real directory gets a link for each child. A
+    # child directory that does not exist at the target becomes a directory
+    # symlink (fold). One that does exist unfolds in turn. A dry-run does not
+    # see a directory that this pass creates, but the claims hold it.
+    if [[ -d "$source_path" ]] && { [[ -n "${_stow_sh_claimed_under[$claim_path]+set}" ]] ||
+        [[ "$_stow_sh_ancestor_unfolded" == false && -d "$link_path" && ! -L "$link_path" ]]; }; then
+        stow_sh::log debug 1 "Auto-unfolding: '$link_path' is a real directory, linking children"
+        stow_sh::__each_child stow_sh::__create_link "$source_path" "$link_path" "$pkg_dir" "$target_dir"
+        return
+    fi
+
+    _stow_sh_claims["$claim_path"]="$source_path"
+    stow_sh::__mark_ancestors "$claim_path" _stow_sh_claimed_under "$target_dir"
 
     stow_sh::__parent_of "$link_path"
     local link_dir="$_stow_sh_parent"
@@ -869,12 +953,6 @@ stow_sh::__create_link() {
         stow_sh::log debug 2 "Ignoring state at '$link_path' — visible only through an unfolded fold point"
     elif [[ -L "$link_path" ]]; then
         stow_sh::__clear_symlink "$source_path" "$link_path" "$rel_source" "$target_dir" || rc=$?
-    elif [[ -d "$source_path" && -d "$link_path" ]]; then
-        # A child directory that does not exist at the target becomes a
-        # directory symlink (fold). One that does exist unfolds in turn.
-        stow_sh::log debug 1 "Auto-unfolding: '$link_path' is a real directory, linking children"
-        stow_sh::__each_child stow_sh::__create_link "$source_path" "$link_path" "$pkg_dir" "$target_dir"
-        return
     elif [[ -e "$link_path" ]]; then
         stow_sh::__clear_real_path "$source_path" "$link_path" "$target_dir" || rc=$?
     fi

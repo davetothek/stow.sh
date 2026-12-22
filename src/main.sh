@@ -254,6 +254,7 @@ stow_sh::__apply_operations() {
     local op pkg_dir
     local -a packages
 
+    stow_sh::begin_pass
     for op in restow unstow stow; do
         mapfile -t packages < <("stow_sh::get_${op}_packages")
         for pkg_dir in "${packages[@]}"; do
