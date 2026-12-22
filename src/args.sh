@@ -96,6 +96,9 @@ any action are stowed. If no packages are given, the last action (default
 stow) covers all subdirectories of the source directory (or the source
 itself if it has no subdirectories).
 
+A short option takes its value as the next word or attached (-t ~, -t/path),
+and flags combine (-vn).
+
 Actions:
   -S, --stow PACKAGE ...    Create symlinks for the given package(s)
   -D, --delete PACKAGE ...  Remove symlinks for the given package(s)
@@ -260,7 +263,7 @@ stow_sh::__resolve_source() {
 
 # Parse command-line arguments into module state.
 #
-# Handles short-flag expansion (e.g. -vvn → -v -v -n), long options,
+# Handles short-flag expansion (e.g. -vvn → -v -v -n, -t/path), long options,
 # multi-value flags (-i pat1 pat2), and auto-detection of git mode. Every
 # package argument joins the list of the current action, which is stow until
 # an -S/-D/-R flag sets another. After parsing, discovers packages for the
@@ -276,11 +279,16 @@ stow_sh::parse_args() {
     local i op
 
     while [[ $# -gt 0 ]]; do
-        # Expand combined short flags: -vvn → -v -v -n
+        # Expand combined short flags: -vvn → -v -v -n. An option that takes
+        # a value claims the rest of the word: -vt/path → -v -t /path
         if [[ "$1" =~ ^-[^-] && "${#1}" -gt 2 ]]; then
             expanded_short_opts=()
             for ((i = 1; i < ${#1}; i++)); do
                 expanded_short_opts+=("-${1:i:1}")
+                if [[ "${1:i:1}" == [dtiI] && $((i + 1)) -lt ${#1} ]]; then
+                    expanded_short_opts+=("${1:i+1}")
+                    break
+                fi
             done
             set -- "${expanded_short_opts[@]}" "${@:2}"
             continue

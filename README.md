@@ -154,6 +154,9 @@ Output:
   -h, --help / --version
 ```
 
+Short flags combine (`-vn`), and a short option takes its value as the next
+word or attached (`-t ~`, `-t/path`).
+
 An action applies to the packages that follow it (`vim -D bash` stows `vim` and
 unstows `bash`); packages before any action are stowed. With no package at all,
 the last action (default stow) covers every package.

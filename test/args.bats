@@ -578,3 +578,24 @@ ops() {
     [ "$status" -eq 1 ]
     [[ "$output" == *"requires a value"* ]]
 }
+
+@test "parse_args: a short option takes an attached value" {
+    parse_no_git -d/src -t/dst -i'\.bak$' -I'*.md' -S pkg
+    [ "$_stow_sh_dir" = "/src" ]
+    [ "$_stow_sh_target" = "/dst" ]
+    [ "${_stow_sh_ignore[*]}" = '\.bak$' ]
+    [ "${_stow_sh_ignore_glob[*]}" = '*.md' ]
+}
+
+@test "parse_args: an attached value ends a group of combined flags" {
+    parse_no_git -vnt/dst -S pkg
+    [ "$_stow_sh_target" = "/dst" ]
+    stow_sh::is_dry_run
+    [ "$_stow_sh_debug_level" -eq 1 ]
+}
+
+@test "parse_args: a value option at the end of a group takes the next word" {
+    parse_no_git -nt /dst -S pkg
+    [ "$_stow_sh_target" = "/dst" ]
+    stow_sh::is_dry_run
+}
