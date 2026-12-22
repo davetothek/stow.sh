@@ -16,6 +16,9 @@ setup() {
 }
 
 teardown() {
+    # Leave the test tree before it goes away, so no later command
+    # starts from a directory that does not exist.
+    cd "$BATS_TEST_DIRNAME"
     rm -rf "$TEST_DIR"
 }
 

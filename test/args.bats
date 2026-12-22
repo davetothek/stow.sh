@@ -232,6 +232,7 @@ parse_no_git() {
     cd "$tmp/elsewhere"
     stow_sh::parse_args -d "$tmp/repo" -S pkg
     [[ "$(stow_sh::get_git_mode)" == "true" ]]
+    cd "$BATS_TEST_DIRNAME"
     rm -rf "$tmp"
 }
 
