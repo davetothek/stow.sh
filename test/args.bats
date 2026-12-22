@@ -562,3 +562,19 @@ ops() {
     [ "$(stow_sh::get_dir)" = "-n" ]
     [ "$(stow_sh::get_target)" = "-e" ]
 }
+
+@test "parse_args: an invalid ignore regex is an error that names it" {
+    local form
+    for form in "-i (" "--ignore (" "--ignore=("; do
+        # shellcheck disable=SC2086
+        run parse_no_git $form -S pkg
+        [ "$status" -eq 1 ]
+        [[ "$output" == *"Invalid ignore regex: '('"* ]]
+    done
+}
+
+@test "parse_args: an empty --ignore= value is an error" {
+    run parse_no_git --ignore= -S pkg
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"requires a value"* ]]
+}

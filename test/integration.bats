@@ -1806,6 +1806,15 @@ EOF
     done
 }
 
+@test "integration: an invalid ignore regex stows nothing" {
+    mkdir -p "$SOURCE_DIR/pkg"
+    touch "$SOURCE_DIR/pkg/.rc"
+
+    run "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -i '(' pkg
+    [ "$status" -eq 1 ]
+    [ ! -e "$TARGET_DIR/.rc" ]
+}
+
 @test "integration: an action flag apart from its package acts on that package only" {
     mkdir -p "$SOURCE_DIR/vim" "$SOURCE_DIR/bash"
     echo "v" > "$SOURCE_DIR/vim/.vimrc"

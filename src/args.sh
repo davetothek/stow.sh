@@ -210,6 +210,21 @@ stow_sh::__require_value() {
     fi
 }
 
+# Add a -i pattern, or exit with an error when bash cannot compile it.
+#
+# Usage: stow_sh::__add_ignore_regex pattern
+stow_sh::__add_ignore_regex() {
+    local status=0
+    # A match test returns 2 for a regex that does not compile
+    [[ "" =~ $1 ]] 2> /dev/null || status=$?
+    if [[ $status -eq 2 ]]; then
+        stow_sh::log error "Invalid ignore regex: '$1'"
+        exit 1
+    fi
+    _stow_sh_ignore+=("$1")
+    stow_sh::log debug 2 "Added ignore pattern: $1"
+}
+
 # Exit with an error when both of two exclusive flags are given.
 #
 # Usage: stow_sh::__reject_both first_seen second_seen description
@@ -332,13 +347,12 @@ stow_sh::parse_args() {
                 ;;
             -i | --ignore)
                 stow_sh::__require_value "$1" "${2:-}"
-                _stow_sh_ignore+=("$2")
-                stow_sh::log debug 2 "Added ignore pattern: $2"
+                stow_sh::__add_ignore_regex "$2"
                 shift 2
                 ;;
             --ignore=*)
-                _stow_sh_ignore+=("${1#*=}")
-                stow_sh::log debug 2 "Added ignore pattern: ${1#*=}"
+                stow_sh::__require_value --ignore "${1#*=}"
+                stow_sh::__add_ignore_regex "${1#*=}"
                 shift
                 ;;
             -I | --ignore-glob)
