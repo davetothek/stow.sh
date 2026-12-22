@@ -2094,3 +2094,63 @@ assert_aborts_unchanged() {
     [ "$(cat "$TARGET_DIR/app/b")" = "b" ]
     [ "$(ls "$SOURCE_DIR/a/app")" = "a" ]
 }
+
+@test "integration: an unstowed package makes room for another in one run" {
+    # b replaces a link, a fold point, a path below a fold point, and a
+    # directory that the parent cleanup deletes.
+    mkdir -p "$SOURCE_DIR"/a/{app,bin/sub,lib,opt} "$SOURCE_DIR"/b/{app,bin,lib}
+    echo "a" | tee "$SOURCE_DIR"/a/{.rc,app/x,bin/sub/x,lib/x,opt/x} > /dev/null
+    echo "b" | tee "$SOURCE_DIR"/b/{.rc,app/y,bin/sub,lib/y,opt} > /dev/null
+    touch "$SOURCE_DIR/a/opt/z##no" "$SOURCE_DIR/b/lib/z##no" "$SOURCE_DIR/b/bin/z##no"
+    "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -S a
+    [ -L "$TARGET_DIR/bin" ]
+    [ -d "$TARGET_DIR/opt" ] && [ ! -L "$TARGET_DIR/opt" ]
+
+    run "$STOW_SH" -n -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -D a -S b
+    [ "$status" -eq 0 ]
+    [ "$(cat "$TARGET_DIR/.rc")" = "a" ]
+
+    run "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -D a -S b
+    [ "$status" -eq 0 ]
+    local file
+    for file in .rc app/y bin/sub lib/y opt; do
+        [ "$(cat "$TARGET_DIR/$file")" = "b" ]
+    done
+    [ ! -e "$TARGET_DIR/app/x" ]
+    [ -z "$(find "$SOURCE_DIR" -type l)" ]
+}
+
+@test "integration: a user file keeps its directory in the way of another package" {
+    mkdir -p "$SOURCE_DIR/a/app" "$SOURCE_DIR/b" "$TARGET_DIR/app"
+    echo "a" > "$SOURCE_DIR/a/app/x"
+    echo "b" > "$SOURCE_DIR/b/app"
+    echo "mine" > "$TARGET_DIR/app/data"
+    "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -S a
+
+    run "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -D a -S b
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"no changes made"* ]]
+    [ -L "$TARGET_DIR/app/x" ]
+}
+
+@test "integration: unstow of two packages ignores the path of the first" {
+    mkdir -p "$SOURCE_DIR/a" "$SOURCE_DIR/b"
+    echo "a" > "$SOURCE_DIR/a/.rc"
+    echo "b" > "$SOURCE_DIR/b/.rc"
+    "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -S a
+
+    run "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -D a b
+    [ "$status" -eq 0 ]
+    [ ! -L "$TARGET_DIR/.rc" ]
+}
+
+@test "integration: a dry-run restow shows the link it creates again" {
+    mkdir -p "$SOURCE_DIR/pkg/app"
+    echo "a" > "$SOURCE_DIR/pkg/app/a"
+    "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -S pkg
+
+    run "$STOW_SH" -n -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -R pkg -S pkg
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"WOULD unlink $TARGET_DIR/app"* ]]
+    [ "$(grep -c "WOULD link $TARGET_DIR/app " <<< "$output")" -eq 1 ]
+}

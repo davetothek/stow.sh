@@ -59,12 +59,56 @@ declare -g _stow_sh_pkg_mutated=false
 declare -gA _stow_sh_claims=()
 declare -gA _stow_sh_claimed_under=()
 
-# Start a pass over all packages: forget the claims of the pass before it.
+# Paths that a dry-run pass would delete: links, and directories that the
+# parent cleanup would find empty. They are still on disk, and the later
+# operations of the pass must not see them. Always empty in a real pass.
+declare -gA _stow_sh_vacated=()
+
+# Start a pass over all packages: forget the claims and the deletions of the
+# pass before it.
 #
 # Usage: stow_sh::begin_pass
 stow_sh::begin_pass() {
     _stow_sh_claims=()
     _stow_sh_claimed_under=()
+    _stow_sh_vacated=()
+}
+
+# Check if a path, or an ancestor of it, is one that this dry-run pass would
+# delete. What the disk shows at the path is then void.
+#
+# Usage: stow_sh::__is_vacated path
+# Returns: 0 if the path would be gone, 1 otherwise
+stow_sh::__is_vacated() {
+    [[ ${#_stow_sh_vacated[@]} -gt 0 ]] || return 1
+    [[ -n "${_stow_sh_vacated[$1]+set}" ]] || stow_sh::__has_ancestor_in "$1" _stow_sh_vacated
+}
+
+# Record that a dry-run pass would delete a link, and each parent directory
+# that only holds deleted entries then. This mirrors the parent cleanup of
+# __remove_link.
+#
+# Usage: stow_sh::__vacate link_path target_dir
+stow_sh::__vacate() {
+    local target_dir="$2"
+    _stow_sh_vacated["$1"]=1
+
+    local dir entry
+    stow_sh::__parent_of "$1"
+    # shellcheck disable=SC2154  # set by __parent_of (path.sh)
+    dir="$_stow_sh_parent"
+    while [[ "$dir" != "$target_dir" && "$dir" != "/" && ! -L "$dir" ]]; do
+        [[ -n "${_stow_sh_claimed_under[$dir]+set}" ]] && return 0
+        stow_sh::__list_dir "$dir"
+        # shellcheck disable=SC2154  # set by __list_dir (path.sh)
+        for entry in "${_stow_sh_entries[@]}"; do
+            [[ -n "${_stow_sh_vacated[$entry]+set}" ]] || return 0
+        done
+        _stow_sh_vacated["$dir"]=1
+        stow_sh::__parent_of "$dir"
+        dir="$_stow_sh_parent"
+    done
+    return 0
 }
 
 # Read a symlink's content (raw, not canonicalized) through the cache.
@@ -368,6 +412,7 @@ stow_sh::__sweep_stale_folds() {
 
         # The plan covers this path — prune, whatever its current form.
         [[ -n "${_stow_sh_planned_links[$link_path]+set}" ]] && continue
+        stow_sh::__is_vacated "$link_path" && continue
 
         if [[ -L "$link_path" ]]; then
             local _sweep_target
@@ -701,9 +746,11 @@ stow_sh::__check_claims() {
 #           Textual and canonical parents of link_path then diverge.
 #       _stow_sh_ancestor_canonical — link_path with its foreign ancestors
 #           resolved. Set only if there is one.
-#       _stow_sh_ancestor_unfolded — true if an ancestor is a stale fold
-#           point, of this package or of an earlier one in this pass. It
-#           becomes a real directory, so the two parents agree.
+#       _stow_sh_link_void — true if what the disk shows at link_path is void:
+#           a dry-run pass would delete the path or an ancestor, or an
+#           ancestor is a stale fold point, of this package or of an earlier
+#           one in this pass. The ancestor becomes a real directory, so the
+#           two parents agree.
 # Returns: 0 to go on, 1 on an error, 2 if a fold point already serves link_path
 stow_sh::__check_ancestors() {
     local link_path="$1"
@@ -711,10 +758,18 @@ stow_sh::__check_ancestors() {
     local target_dir="$3"
 
     _stow_sh_ancestor_foreign=false
-    _stow_sh_ancestor_unfolded=false
+    _stow_sh_link_void=false
 
-    local dir ancestor_target
-    stow_sh::__parent_of "$link_path"
+    # Start the walk above the topmost path that is gone. The disk shows
+    # nothing valid below it.
+    local dir="$link_path" ancestor_target
+    if stow_sh::__is_vacated "$link_path"; then
+        _stow_sh_link_void=true
+        while stow_sh::__has_ancestor_in "$dir" _stow_sh_vacated; do
+            dir="$_stow_sh_parent"
+        done
+    fi
+    stow_sh::__parent_of "$dir"
     # shellcheck disable=SC2154  # set by __parent_of (path.sh)
     dir="$_stow_sh_parent"
     while [[ "$dir" != "$target_dir" && "$dir" != "/" ]]; do
@@ -735,10 +790,10 @@ stow_sh::__check_ancestors() {
                     stow_sh::__log_already_stowed "'$link_path' (via kept stale fold point at '$dir')"
                     return 2
                 fi
-                _stow_sh_ancestor_unfolded=true
+                _stow_sh_link_void=true
             elif [[ -n "${_stow_sh_claimed_under[$dir]+set}" ]]; then
                 # A dry-run still sees a fold point that this pass takes apart.
-                _stow_sh_ancestor_unfolded=true
+                _stow_sh_link_void=true
             elif [[ -n "$_stow_sh_source" ]] && stow_sh::__is_within "$ancestor_target" "$_stow_sh_source"; then
                 stow_sh::log error "Conflict: '$dir' is a fold point of another package (-> '$ancestor_target'), so '$link_path' cannot be created below it"
                 return 1
@@ -925,10 +980,16 @@ stow_sh::__create_link() {
     # symlink (fold). One that does exist unfolds in turn. A dry-run does not
     # see a directory that this pass creates, but the claims hold it.
     if [[ -d "$source_path" ]] && { [[ -n "${_stow_sh_claimed_under[$claim_path]+set}" ]] ||
-        [[ "$_stow_sh_ancestor_unfolded" == false && -d "$link_path" && ! -L "$link_path" ]]; }; then
+        [[ "$_stow_sh_link_void" == false && -d "$link_path" && ! -L "$link_path" ]]; }; then
         stow_sh::log debug 1 "Auto-unfolding: '$link_path' is a real directory, linking children"
         stow_sh::__each_child stow_sh::__create_link "$source_path" "$link_path" "$pkg_dir" "$target_dir"
         return
+    fi
+
+    # In a dry-run, only the claim shows a link that this pass made before.
+    if stow_sh::is_dry_run && [[ -n "${_stow_sh_claims[$claim_path]+set}" ]]; then
+        stow_sh::__log_already_stowed "'$link_path'"
+        return 0
     fi
 
     _stow_sh_claims["$claim_path"]="$source_path"
@@ -945,12 +1006,13 @@ stow_sh::__create_link() {
         rel_source="$_stow_sh_rel"
     fi
 
-    if [[ "$_stow_sh_ancestor_unfolded" == true ]]; then
+    if [[ "$_stow_sh_link_void" == true ]]; then
         # What a check finds through an unfolded fold point is the content of
         # the package, not a conflict. A real unfold empties that view. A
-        # dry-run pass keeps the symlink and still reads through it. A false
-        # conflict there stops the pre-flight of a clean run.
-        stow_sh::log debug 2 "Ignoring state at '$link_path' — visible only through an unfolded fold point"
+        # dry-run pass keeps the symlink and still reads through it. The same
+        # holds for a link that the pass would delete. A false conflict there
+        # stops the pre-flight of a clean run.
+        stow_sh::log debug 2 "Ignoring state at '$link_path' — gone at this point of the run"
     elif [[ -L "$link_path" ]]; then
         stow_sh::__clear_symlink "$source_path" "$link_path" "$rel_source" "$target_dir" || rc=$?
     elif [[ -e "$link_path" ]]; then
@@ -1039,6 +1101,12 @@ stow_sh::__remove_link() {
     local link_path="$2"
     local target_dir="$3"
 
+    # A claimed path holds a link again after its deletion.
+    if [[ -z "${_stow_sh_claims[$link_path]+set}" ]] && stow_sh::__is_vacated "$link_path"; then
+        stow_sh::log debug 1 "Already unstowed (does not exist): '$link_path'"
+        return 0
+    fi
+
     if [[ ! -L "$link_path" ]]; then
         if [[ ! -e "$link_path" ]]; then
             stow_sh::log debug 1 "Already unstowed (does not exist): '$link_path'"
@@ -1079,8 +1147,12 @@ stow_sh::__remove_link() {
         "Unlinking: '$link_path'" \
         "-" "$link_path" \
         stow_sh::__delete_link "$link_path" || rc=$?
-    [[ $rc -eq 2 ]] && return 0
-    [[ $rc -ne 0 ]] && return 1
+    [[ $rc -eq 1 ]] && return 1
+    unset '_stow_sh_claims[$link_path]'
+    if [[ $rc -eq 2 ]]; then
+        stow_sh::__vacate "$link_path" "$target_dir"
+        return 0
+    fi
 
     # Clean up empty parent directories. link_path is "$target_dir/...", so
     # the textual walk always meets target_dir. A symlink among the parents
