@@ -1720,3 +1720,28 @@ EOF
     [ -L "$TARGET_DIR/.config/bbb" ]
     [ -f "$TARGET_DIR/.config/existing" ] && [ ! -L "$TARGET_DIR/.config/existing" ]
 }
+
+@test "integration: a prefix-named sibling package keeps its fold point" {
+    # "vim" is a string prefix of "vim-extra". The fold point of vim-extra is
+    # foreign to vim, so vim must not unfold it or evict its files.
+    mkdir -p "$SOURCE_DIR/vim-extra/.config/app" "$SOURCE_DIR/vim/.config/app/sub"
+    echo "x" > "$SOURCE_DIR/vim-extra/.config/app/x.conf"
+    echo "y" > "$SOURCE_DIR/vim/.config/app/sub/y.conf"
+    echo "z" > "$SOURCE_DIR/vim/.config/app/z##no"
+    git -C "$SOURCE_DIR" init -q
+    git -C "$SOURCE_DIR" add .
+
+    export XDG_CONFIG_HOME="$TARGET_DIR/.config"
+    run "$STOW_SH" -d "$SOURCE_DIR" -t "$TARGET_DIR" -S vim-extra
+    [ "$status" -eq 0 ]
+    [ -L "$TARGET_DIR/.config/app" ]
+
+    run "$STOW_SH" -d "$SOURCE_DIR" -t "$TARGET_DIR" -S vim
+    [ "$status" -eq 0 ]
+    [[ "$output" != *"unfold"* ]]
+    [[ "$output" != *"evict"* ]]
+
+    [ "$(readlink -f "$TARGET_DIR/.config/app")" = "$(readlink -f "$SOURCE_DIR/vim-extra/.config/app")" ]
+    [ -f "$SOURCE_DIR/vim-extra/.config/app/x.conf" ]
+    [ "$(cat "$TARGET_DIR/.config/app/sub/y.conf")" = "y" ]
+}

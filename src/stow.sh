@@ -275,7 +275,7 @@ stow_sh::__sweep_stale_folds() {
         if [[ -L "$link_path" ]]; then
             local _sweep_target
             _sweep_target="$(readlink -f "$link_path")"
-            if [[ "$_sweep_target" == "$pkg_dir"* ]]; then
+            if stow_sh::__is_within "$_sweep_target" "$pkg_dir"; then
                 stow_sh::__unfold_stale "$link_path" "$_sweep_target" || had_error=true
             fi
             # After an unfold, the target below holds only fresh content.
@@ -537,7 +537,7 @@ stow_sh::__create_link() {
             local _ancestor_target
             _ancestor_target="$(readlink -f "$_check_dir")"
             # Check if the ancestor symlink points into the package directory
-            if [[ "$_ancestor_target" == "$pkg_dir"* ]]; then
+            if stow_sh::__is_within "$_ancestor_target" "$pkg_dir"; then
                 if [[ -n "${_stow_sh_planned_links[$_check_dir]+set}" ]]; then
                     stow_sh::__log_already_stowed "'$link_path' (via directory symlink at '$_check_dir')"
                     return 0
