@@ -5,15 +5,10 @@
 
 # desktop — true if the system has no battery (stationary machine)
 #
-# Inverse of the laptop condition. Returns true when no
-# /sys/class/power_supply/BAT* directory exists.
+# The inverse of the laptop condition, which owns the battery probe.
 #
 # Usage: file##desktop, dir##desktop/
 
 stow_sh::condition::desktop() {
-    local bat
-    for bat in /sys/class/power_supply/BAT*; do
-        [[ -d "$bat" ]] && return 1
-    done
-    return 0
+    ! stow_sh::condition::laptop
 }
