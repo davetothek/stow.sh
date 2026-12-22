@@ -68,7 +68,8 @@ stow.sh/
 │   ├── extension.sh         #   extension — always true (preserve file extensions)
 │   ├── laptop.sh            #   laptop — has battery (portable machine)
 │   ├── no.sh                #   no — always false (never deploy)
-│   ├── os.sh                #   os.<name> — os-release ID, ID_LIKE, NAME or `uname -s`
+│   ├── os.sh                #   os.<name> — os-release ID, NAME or `uname -s`
+│   ├── os-like.sh           #   os-like.<name> — os-release ID or ID_LIKE
 │   ├── shell.sh             #   shell.<name> — $SHELL basename match
 │   ├── wm.sh                #   wm.<name> — alias for exe
 │   └── wsl.sh               #   wsl — /proc/version check

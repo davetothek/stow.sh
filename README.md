@@ -248,6 +248,7 @@ when the shell is zsh, and is skipped entirely otherwise.
 | Condition | True when | Example |
 |-----------|-----------|---------|
 | `os.<name>` | the running OS has that name | `file##os.arch` |
+| `os-like.<name>` | the running OS is that one or derives from it | `file##os-like.debian` |
 | `shell.<name>` | `$SHELL` basename matches | `file##shell.zsh` |
 | `exe.<name>` | executable is in `$PATH` | `file##exe.nvim` |
 | `wm.<name>` | alias for `exe` | `file##wm.sway` |
@@ -259,8 +260,10 @@ when the shell is zsh, and is skipped entirely otherwise.
 | `no` | never | `cache##no` |
 | `extension` | always — keeps a file extension | `script.conf##extension.sh` |
 
-`os.<name>` ignores case and matches the `ID`, any `ID_LIKE` word or the `NAME`
-in `/etc/os-release`, or the kernel name from `uname -s` (`os.linux`).
+Both ignore case. `os.<name>` matches the `ID` or `NAME` in `/etc/os-release`,
+or the kernel name from `uname -s`. `os-like.<name>` matches the `ID` or any
+`ID_LIKE` word. `os.linux` is true together with `os.<distro>`, so use one level
+(kernel, family or distro) for the variants of one file.
 
 ### Custom conditions
 

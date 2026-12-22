@@ -6,9 +6,12 @@
 # os — true if the argument names the running OS
 #
 # The argument is compared case-insensitively with:
-#   - ID and every word of ID_LIKE from os-release (os.ubuntu, os.debian)
+#   - ID from os-release (os.ubuntu)
 #   - NAME from os-release
 #   - the kernel name from `uname -s` (os.linux, os.darwin)
+#
+# ID_LIKE names the family of a distribution and belongs to the os-like
+# condition (os-like.sh), which shares the parsed names below.
 #
 # os-release is parsed, not sourced. A missing file leaves the kernel name as
 # the only match. The names are read once per run and cached.
@@ -18,13 +21,17 @@
 # Path of the os-release file.
 : "${_stow_sh_os_release_file:=/etc/os-release}"
 
-# Lowercased names of the running OS; empty until the first evaluation.
+# Lowercased names of the running OS, and its ID and ID_LIKE words. Both are
+# empty until the first evaluation.
 _stow_sh_os_names=()
+_stow_sh_os_family=()
 
-# Fill _stow_sh_os_names from os-release and uname.
+# Fill _stow_sh_os_names and _stow_sh_os_family, once.
 #
 # Usage: stow_sh::__load_os_names
 stow_sh::__load_os_names() {
+    [[ ${#_stow_sh_os_names[@]} -eq 0 ]] || return 0
+
     local key value kernel
     local -a words
 
@@ -32,13 +39,18 @@ stow_sh::__load_os_names() {
         while IFS='=' read -r key value || [[ -n "$key" ]]; do
             value="${value//[\"\']/}"
             value="${value,,}"
+            [[ -n "$value" ]] || continue
             case "$key" in
-                ID | NAME)
-                    [[ -n "$value" ]] && _stow_sh_os_names+=("$value")
+                ID)
+                    _stow_sh_os_names+=("$value")
+                    _stow_sh_os_family+=("$value")
+                    ;;
+                NAME)
+                    _stow_sh_os_names+=("$value")
                     ;;
                 ID_LIKE)
                     read -r -a words <<< "$value"
-                    _stow_sh_os_names+=("${words[@]}")
+                    _stow_sh_os_family+=("${words[@]}")
                     ;;
             esac
         done < "$_stow_sh_os_release_file"
@@ -51,15 +63,20 @@ stow_sh::__load_os_names() {
     fi
 }
 
-stow_sh::condition::os() {
-    local name="${1,,}"
-    stow_sh::log debug 3 "Checking OS equals '$name'"
-
-    [[ ${#_stow_sh_os_names[@]} -gt 0 ]] || stow_sh::__load_os_names
-
-    local os
-    for os in "${_stow_sh_os_names[@]}"; do
-        [[ "$os" == "$name" ]] && return 0
+# Succeed when the name equals one of the candidates, ignoring its case.
+#
+# Usage: stow_sh::__os_name_in name [candidate ...]
+stow_sh::__os_name_in() {
+    local name="${1,,}" candidate
+    shift
+    for candidate in "$@"; do
+        [[ "$candidate" == "$name" ]] && return 0
     done
     return 1
+}
+
+stow_sh::condition::os() {
+    stow_sh::log debug 3 "Checking OS equals '$1'"
+    stow_sh::__load_os_names
+    stow_sh::__os_name_in "$1" "${_stow_sh_os_names[@]}"
 }

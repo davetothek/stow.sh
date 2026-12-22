@@ -339,12 +339,10 @@ fake_os() {
     [ "$status" -eq 0 ]
 }
 
-@test "condition::os matches every word of ID_LIKE" {
-    fake_os 'ID=pop' 'ID_LIKE="ubuntu debian"'
-    run stow_sh::condition::os "ubuntu"
-    [ "$status" -eq 0 ]
+@test "condition::os ignores ID_LIKE" {
+    fake_os 'ID=ubuntu' 'ID_LIKE=debian'
     run stow_sh::condition::os "debian"
-    [ "$status" -eq 0 ]
+    [ "$status" -eq 1 ]
 }
 
 @test "condition::os matches the lowercased NAME" {
@@ -404,6 +402,34 @@ fake_os() {
     [ "$status" -eq 0 ]
     run stow_sh::condition::os "debian"
     [ "$status" -eq 1 ]
+}
+
+# --- stow_sh::condition::os-like ---
+
+@test "condition::os-like matches ID and every word of ID_LIKE" {
+    fake_os 'ID=pop' 'ID_LIKE="ubuntu debian"'
+    local name
+    for name in pop ubuntu Debian; do
+        run stow_sh::condition::os-like "$name"
+        [ "$status" -eq 0 ]
+    done
+}
+
+@test "condition::os-like ignores NAME and the kernel name" {
+    fake_os 'NAME="Fancy"' 'ID=pop'
+    run stow_sh::condition::os-like "fancy"
+    [ "$status" -eq 1 ]
+    run stow_sh::condition::os-like "linux"
+    [ "$status" -eq 1 ]
+}
+
+@test "condition::os-like works when its plugin loads before os.sh" {
+    unset -f stow_sh::condition::os stow_sh::condition::os-like
+    source "$STOW_ROOT/conditions.d/os-like.sh"
+    source "$STOW_ROOT/conditions.d/os.sh"
+    fake_os 'ID=ubuntu' 'ID_LIKE=debian'
+    run stow_sh::__eval_condition_string "os-like.debian,!os.debian" "file"
+    [ "$status" -eq 0 ]
 }
 
 # --- stow_sh::condition::desktop / laptop ---

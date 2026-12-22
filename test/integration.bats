@@ -1772,6 +1772,20 @@ EOF
     done
 }
 
+@test "integration: os and os-like annotations select one variant each" {
+    mkdir -p "$SOURCE_DIR/pkg"
+    echo "u" > "$SOURCE_DIR/pkg/.rc##os.ubuntu"
+    echo "d" > "$SOURCE_DIR/pkg/.rc##os.debian"
+    echo "f" > "$SOURCE_DIR/pkg/.family##os-like.debian"
+    printf 'ID=ubuntu\nID_LIKE=debian\n' > "$TEST_DIR/os-release"
+    export _stow_sh_os_release_file="$TEST_DIR/os-release"
+
+    run "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -S pkg
+    [ "$status" -eq 0 ]
+    [ "$(cat "$TARGET_DIR/.rc")" = "u" ]
+    [ "$(cat "$TARGET_DIR/.family")" = "f" ]
+}
+
 @test "integration: a missing option value is a clean error" {
     run "$STOW_SH" -G -d
     [ "$status" -eq 1 ]
