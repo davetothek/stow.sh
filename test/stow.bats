@@ -6,6 +6,7 @@
 
 setup() {
     source "$BATS_TEST_DIRNAME/../src/log.sh"
+    source "$BATS_TEST_DIRNAME/../src/path.sh"
     source "$BATS_TEST_DIRNAME/../src/args.sh"
     source "$BATS_TEST_DIRNAME/../src/conditions.sh"
     source "$BATS_TEST_DIRNAME/../src/dotfiles.sh"
@@ -1114,4 +1115,102 @@ teardown() {
     # Re-stow must detect "already stowed" through the same fallback
     run stow_sh::stow_package "$PKG_DIR" "$TARGET_DIR" ".config/app/conf.toml"
     [ "$status" -eq 0 ]
+}
+
+@test "stow_package treats a fold point of a prefix-named sibling package as foreign" {
+    # "mypkg" is a string prefix of "mypkg-extra", but not its parent
+    local sibling="$TEST_DIR/source/mypkg-extra"
+    mkdir -p "$sibling/app" "$PKG_DIR/app"
+    git -C "$TEST_DIR/source" init -q
+    echo "theirs" > "$sibling/app/x.conf"
+    echo "ours" > "$PKG_DIR/app/y.conf"
+    git -C "$TEST_DIR/source" add .
+    ln -s "../source/mypkg-extra/app" "$TARGET_DIR/app"
+
+    run stow_sh::stow_package "$PKG_DIR" "$TARGET_DIR" "app/y.conf"
+    [ "$status" -eq 0 ]
+    [[ "$output" != *"unfold"* ]]
+    [[ "$output" != *"evict"* ]]
+
+    # The fold point and the content of the other package stay
+    [ "$(readlink "$TARGET_DIR/app")" = "../source/mypkg-extra/app" ]
+    [ -f "$sibling/app/x.conf" ] && [ ! -L "$sibling/app/x.conf" ]
+    [ "$(cat "$TARGET_DIR/app/y.conf")" = "ours" ]
+}
+
+@test "stow_package reports a conflict below a prefix-named sibling's fold point" {
+    local sibling="$TEST_DIR/source/mypkg-extra"
+    mkdir -p "$sibling/app" "$PKG_DIR/app"
+    echo "theirs" > "$sibling/app/x.conf"
+    echo "ours" > "$PKG_DIR/app/x.conf"
+    ln -s "../source/mypkg-extra/app" "$TARGET_DIR/app"
+
+    run stow_sh::stow_package "$PKG_DIR" "$TARGET_DIR" "app/x.conf"
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"Conflict: '$TARGET_DIR/app/x.conf' already exists"* ]]
+    [ "$(cat "$sibling/app/x.conf")" = "theirs" ]
+}
+
+@test "stow_package sweep skips a fold point of a prefix-named sibling package" {
+    # No planned link lies below the fold point, so only the sweep sees it
+    local sibling="$TEST_DIR/source/mypkg-extra"
+    mkdir -p "$sibling/app" "$PKG_DIR/app"
+    git -C "$TEST_DIR/source" init -q
+    echo "untracked" > "$sibling/app/x.conf"
+    echo "filtered" > "$PKG_DIR/app/state"
+    echo "rc" > "$PKG_DIR/.rc"
+    ln -s "../source/mypkg-extra/app" "$TARGET_DIR/app"
+
+    run stow_sh::stow_package "$PKG_DIR" "$TARGET_DIR" ".rc"
+    [ "$status" -eq 0 ]
+    [ -L "$TARGET_DIR/app" ]
+    [ -f "$sibling/app/x.conf" ]
+}
+
+@test "stow_package unfolds a fold point whose name holds a command substitution" {
+    # The name is data. Dropping its cache entry must not run it.
+    local name='app$(touch pwned)'
+    mkdir -p "$PKG_DIR/$name"
+    git -C "$PKG_DIR" init -q
+    echo "cfg" > "$PKG_DIR/$name/config.toml"
+    echo "state" > "$PKG_DIR/$name/session.dat"
+    ln -s "$PKG_DIR/$name" "$TARGET_DIR/$name"
+    _stow_sh_readlink_cache["$TARGET_DIR/$name"]="$PKG_DIR/$name"
+
+    # Without `run`: the cache must be visible to the assertions
+    cd "$TEST_DIR"
+    stow_sh::stow_package "$PKG_DIR" "$TARGET_DIR" "$name/config.toml"
+    cd "$BATS_TEST_DIRNAME"
+
+    [ ! -e "$TEST_DIR/pwned" ]
+    [ -z "${_stow_sh_readlink_cache["$TARGET_DIR/$name"]+set}" ]
+    [ -d "$TARGET_DIR/$name" ] && [ ! -L "$TARGET_DIR/$name" ]
+    [ -L "$TARGET_DIR/$name/config.toml" ]
+    [ -f "$TARGET_DIR/$name/session.dat" ]
+}
+
+@test "stow_package --force works through a symlinked target path" {
+    # The force guard compares canonical paths, so a target directory that is
+    # itself reached through a symlink is not "outside the target".
+    ln -s "$TARGET_DIR" "$TEST_DIR/alias"
+    echo "ours" > "$PKG_DIR/.rc"
+    echo "old" > "$TARGET_DIR/.rc"
+    _stow_sh_force=true
+
+    run stow_sh::stow_package "$PKG_DIR" "$TEST_DIR/alias" ".rc"
+    [ "$status" -eq 0 ]
+    [ -L "$TARGET_DIR/.rc" ]
+}
+
+@test "unstow_package cleans up parents through a symlinked target path" {
+    ln -s "$TARGET_DIR" "$TEST_DIR/alias"
+    mkdir -p "$PKG_DIR/a/b"
+    echo "x" > "$PKG_DIR/a/b/f"
+    stow_sh::stow_package "$PKG_DIR" "$TEST_DIR/alias" "a/b/f"
+
+    run stow_sh::unstow_package "$PKG_DIR" "$TEST_DIR/alias" "a/b/f"
+    [ "$status" -eq 0 ]
+    [ ! -e "$TARGET_DIR/a" ]
+    [ -d "$TARGET_DIR" ]
+    [ -L "$TEST_DIR/alias" ]
 }

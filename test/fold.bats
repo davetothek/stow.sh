@@ -4,6 +4,7 @@
 
 setup() {
     source "$BATS_TEST_DIRNAME/../src/log.sh"
+    source "$BATS_TEST_DIRNAME/../src/path.sh"
     source "$BATS_TEST_DIRNAME/../src/args.sh"
     source "$BATS_TEST_DIRNAME/../src/conditions.sh"
     source "$BATS_TEST_DIRNAME/../src/fold.sh"
