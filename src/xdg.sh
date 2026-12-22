@@ -55,7 +55,7 @@ stow_sh::compute_xdg_barriers() {
         if [[ "$xdg_path" == "$target_prefix"* ]]; then
             rel="${xdg_path#"$target_prefix"}"
             stow_sh::log debug 2 "XDG barrier: $var=$xdg_path → relative '$rel'"
-            echo "$rel"
+            printf '%s\n' "$rel"
         else
             stow_sh::log debug 3 "XDG skip: $var=$xdg_path is not under target $target"
         fi

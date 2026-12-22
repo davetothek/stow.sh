@@ -657,3 +657,9 @@ EOF
   [[ "$output" == *"excluded by glob ignore"* ]]
   [[ "$output" != *"kept"* ]]
 }
+
+@test "filter: a path that looks like an echo option survives" {
+    run stow_sh::filter_candidates <<< $'-n\n-e\n-E'
+    [ "$status" -eq 0 ]
+    [ "$output" = $'-n\n-e\n-E' ]
+}

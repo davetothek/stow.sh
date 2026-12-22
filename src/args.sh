@@ -43,16 +43,16 @@ declare -a _stow_sh_unstow_targets=()
 declare -a _stow_sh_restow_targets=()
 
 # --- Getter functions ---
-# Each getter echoes the corresponding state variable so callers can
+# Each getter prints the corresponding state variable so callers can
 # use command substitution: val="$(stow_sh::get_force)"
 
 stow_sh::get_force() { echo "$_stow_sh_force"; }
 stow_sh::get_debug() { echo "$_stow_sh_debug_level"; }
 stow_sh::get_dry_run() { echo "$_stow_sh_dry_run"; }
 stow_sh::get_color_mode() { echo "$_stow_sh_color_mode"; }
-stow_sh::get_dir() { echo "$_stow_sh_dir"; }
-stow_sh::get_target() { echo "$_stow_sh_target"; }
-stow_sh::get_source() { echo "$_stow_sh_source"; }
+stow_sh::get_dir() { printf '%s\n' "$_stow_sh_dir"; }
+stow_sh::get_target() { printf '%s\n' "$_stow_sh_target"; }
+stow_sh::get_source() { printf '%s\n' "$_stow_sh_source"; }
 stow_sh::get_git_mode() { echo "$_stow_sh_git_mode"; }
 stow_sh::get_ignore() { printf '%s\n' "${_stow_sh_ignore[@]}"; }
 stow_sh::get_ignore_glob() { printf '%s\n' "${_stow_sh_ignore_glob[@]}"; }

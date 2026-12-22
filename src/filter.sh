@@ -276,7 +276,7 @@ stow_sh::filter_candidates() {
 
         if [[ $keep == true ]]; then
             stow_sh::log debug 3 "  → kept"
-            echo "$path"
+            printf '%s\n' "$path"
         fi
     done
 }

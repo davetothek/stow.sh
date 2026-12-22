@@ -107,7 +107,7 @@ stow_sh::extract_conditions() {
     local path="$1"
     local basename="${path##*/}"
     if [[ "$basename" == *"##"* ]]; then
-        echo "${basename##*##}"
+        printf '%s\n' "${basename##*##}"
     fi
 }
 
@@ -137,7 +137,7 @@ stow_sh::__sanitize_path_var() {
 stow_sh::sanitize_path() {
     stow_sh::__sanitize_path_var "$1"
     stow_sh::log debug 3 "Sanitized '$1' → '$_stow_sh_sanitized'"
-    echo "$_stow_sh_sanitized"
+    printf '%s\n' "$_stow_sh_sanitized"
 }
 
 # --- Condition Evaluation ---

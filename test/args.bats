@@ -510,3 +510,9 @@ ops() {
     [[ "$status" -eq 1 ]]
     [[ "$output" == *"[ERR] Invalid color mode"* ]]
 }
+
+@test "getters: a value that looks like an echo option is printed" {
+    parse_no_git -d -n -t -e -S pkg
+    [ "$(stow_sh::get_dir)" = "-n" ]
+    [ "$(stow_sh::get_target)" = "-e" ]
+}

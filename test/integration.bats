@@ -1753,6 +1753,27 @@ EOF
     [ -L "$TARGET_DIR/.bashrc" ]
 }
 
+@test "integration: files named like echo options are stowed" {
+    mkdir -p "$SOURCE_DIR/pkg"
+    touch "$SOURCE_DIR/pkg/"{-n,-e,-E}
+
+    run "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" pkg
+    [ "$status" -eq 0 ]
+    [ -L "$TARGET_DIR/-n" ]
+    [ -L "$TARGET_DIR/-e" ]
+    [ -L "$TARGET_DIR/-E" ]
+}
+
+@test "integration: an XDG directory named -n is a fold barrier" {
+    mkdir -p "$SOURCE_DIR/pkg/-n/app"
+    touch "$SOURCE_DIR/pkg/-n/app/conf"
+
+    XDG_CONFIG_HOME="$TARGET_DIR/-n" run "$STOW_SH" -G -d "$SOURCE_DIR" -t "$TARGET_DIR" pkg
+    [ "$status" -eq 0 ]
+    [ -d "$TARGET_DIR/-n" ]
+    [ ! -L "$TARGET_DIR/-n" ]
+}
+
 @test "integration: an action flag apart from its package acts on that package only" {
     mkdir -p "$SOURCE_DIR/vim" "$SOURCE_DIR/bash"
     echo "v" > "$SOURCE_DIR/vim/.vimrc"
