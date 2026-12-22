@@ -172,7 +172,7 @@ the source and the default target are canonical paths.
 
 The two `--force` safety guards in `__check_force` (refuse to delete outside
 the target dir, and refuse to recursively delete a real directory) run *before*
-`__begin_op` returns on a dry-run, so a `--force` conflict that cannot be resolved is
+`__run_op` returns on a dry-run, so a `--force` conflict that cannot be resolved is
 also caught during pre-flight rather than half-applied. A user-supplied
 `--dry-run` skips the apply pass entirely.
 

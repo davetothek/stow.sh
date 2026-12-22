@@ -1214,3 +1214,117 @@ teardown() {
     [ -d "$TARGET_DIR" ]
     [ -L "$TEST_DIR/alias" ]
 }
+
+# =============================================================================
+# Failing commands
+# =============================================================================
+
+# Each test shadows one command with a function that fails, because the suite
+# can run as root, where file permissions do not stop a command.
+
+@test "stow_package reports a failed ln as an error" {
+    echo "x" > "$PKG_DIR/.rc"
+    ln() { return 1; }
+
+    run stow_sh::stow_package "$PKG_DIR" "$TARGET_DIR" ".rc"
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"[ERR] Operation failed: Linking: '$TARGET_DIR/.rc'"* ]]
+    [[ "$output" != *"+ $TARGET_DIR/.rc"* ]]
+}
+
+@test "stow_package reports a failed mkdir as an error" {
+    mkdir -p "$PKG_DIR/app"
+    echo "x" > "$PKG_DIR/app/rc"
+    mkdir() { return 1; }
+
+    run stow_sh::stow_package "$PKG_DIR" "$TARGET_DIR" "app/rc"
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"[ERR] Cannot create directory: '$TARGET_DIR/app'"* ]]
+    [[ "$output" != *"+ $TARGET_DIR/app/rc"* ]]
+}
+
+@test "stow_package --adopt reports a failed mv and keeps both files" {
+    echo "ours" > "$PKG_DIR/.rc"
+    echo "theirs" > "$TARGET_DIR/.rc"
+    _stow_sh_adopt=true
+    mv() { return 1; }
+
+    run stow_sh::stow_package "$PKG_DIR" "$TARGET_DIR" ".rc"
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"[ERR] Operation failed: Adopting:"* ]]
+    [[ "$output" != *"+ "* ]]
+    [ "$(cat "$PKG_DIR/.rc")" = "ours" ]
+    [ ! -L "$TARGET_DIR/.rc" ]
+    [ "$(cat "$TARGET_DIR/.rc")" = "theirs" ]
+}
+
+@test "stow_package --force reports a failed rm as an error" {
+    echo "ours" > "$PKG_DIR/.file"
+    echo "ours" > "$PKG_DIR/.link"
+    echo "theirs" > "$TARGET_DIR/.file"
+    ln -s /nowhere "$TARGET_DIR/.link"
+    _stow_sh_force=true
+    rm() { return 1; }
+
+    run stow_sh::stow_package "$PKG_DIR" "$TARGET_DIR" ".file" ".link"
+    unset -f rm
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"[ERR] Operation failed: Removing conflicting path: '$TARGET_DIR/.file'"* ]]
+    [[ "$output" == *"[ERR] Operation failed: Removing conflicting symlink: '$TARGET_DIR/.link'"* ]]
+    [[ "$output" != *"+ "* ]]
+}
+
+@test "unstow_package reports a failed rm as an error" {
+    echo "x" > "$PKG_DIR/.rc"
+    ln -s "../source/mypkg/.rc" "$TARGET_DIR/.rc"
+    rm() { return 1; }
+
+    run stow_sh::unstow_package "$PKG_DIR" "$TARGET_DIR" ".rc"
+    unset -f rm
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"[ERR] Operation failed: Unlinking: '$TARGET_DIR/.rc'"* ]]
+    [[ "$output" != *"- $TARGET_DIR/.rc"* ]]
+}
+
+@test "unstow_package reports a failed rmdir as an error" {
+    mkdir -p "$PKG_DIR/app" "$TARGET_DIR/app"
+    echo "x" > "$PKG_DIR/app/rc"
+    ln -s "../../source/mypkg/app/rc" "$TARGET_DIR/app/rc"
+    rmdir() { return 1; }
+
+    run stow_sh::unstow_package "$PKG_DIR" "$TARGET_DIR" "app/rc"
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"[ERR] Cannot remove empty directory: '$TARGET_DIR/app'"* ]]
+}
+
+@test "stow_package unfold does not evict when the fold point cannot be replaced" {
+    mkdir -p "$PKG_DIR/app"
+    git -C "$PKG_DIR" init -q
+    echo "cfg" > "$PKG_DIR/app/config"
+    echo "state" > "$PKG_DIR/app/state"
+    ln -s "../source/mypkg/app" "$TARGET_DIR/app"
+    rm() { return 1; }
+
+    run stow_sh::stow_package "$PKG_DIR" "$TARGET_DIR" "app/config"
+    unset -f rm
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"[ERR] Operation failed: Unfolding stale fold point:"* ]]
+    [[ "$output" != *"+ "* ]]
+    [ "$(cat "$PKG_DIR/app/state")" = "state" ]
+}
+
+@test "stow_package unfold continues with the next entry after a failed mv" {
+    mkdir -p "$PKG_DIR/app"
+    git -C "$PKG_DIR" init -q
+    echo "cfg" > "$PKG_DIR/app/config"
+    echo "a" > "$PKG_DIR/app/state-a"
+    echo "b" > "$PKG_DIR/app/state-b"
+    ln -s "../source/mypkg/app" "$TARGET_DIR/app"
+    mv() { [[ "$*" != *state-a* ]] && command mv "$@"; }
+
+    run stow_sh::stow_package "$PKG_DIR" "$TARGET_DIR" "app/config"
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"[ERR] Operation failed: Evicting: '$PKG_DIR/app/state-a'"* ]]
+    [ "$(cat "$PKG_DIR/app/state-a")" = "a" ]
+    [ "$(cat "$TARGET_DIR/app/state-b")" = "b" ]
+}
