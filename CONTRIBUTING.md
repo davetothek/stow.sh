@@ -103,6 +103,7 @@ hooks/               Git hooks (commit-msg validation, pre-commit lint+test)
 scripts/
   bundle.sh          Assembles the single-file release executable
   update_toc.sh      Regenerates the README table of contents
+docs/                User guide, linked from README.md
 .github/             Workflows and the setup-tools composite action
 test/                bats test suite
 ```
@@ -220,4 +221,4 @@ stow_sh::condition::mycheck() {
 The argument after the dot in `##mycheck.value` is passed as `$1`. A condition
 without a dot receives no argument.
 
-Add tests in `test/conditions.bats` and update the built-in conditions table in `README.md`.
+Add tests in `test/conditions.bats` and update the built-in conditions table in `docs/conditions.md`.
