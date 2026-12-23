@@ -1,11 +1,16 @@
 # SPDX-License-Identifier: MIT
 name: Set up tools
-description: Install the bats and shfmt versions that `make lint` and `make test` use
+description: Install the bats, shellcheck and shfmt versions that `make lint` and `make test` use
 
 # No step installs packages through apt. A wedged apt on the runner can hold
-# an install step until the six-hour limit. The runner image ships
-# shellcheck, and both downloads here come from github.com — the one host a
-# runner can always reach. Callers set timeout-minutes on the step.
+# an install step until the six-hour limit. Every download here comes from
+# github.com — the one host a runner can always reach. Callers set
+# timeout-minutes on the step.
+#
+# Each tool is pinned, and mise.toml names the same releases, so a lint result
+# is the same on a runner and on a contributor's machine. /usr/local/bin comes
+# before /usr/bin on PATH, so the pinned shellcheck wins over the one that the
+# runner image ships.
 runs:
   using: composite
   steps:
@@ -15,6 +20,19 @@ runs:
         git clone --depth 1 --branch v1.11.0 https://github.com/bats-core/bats-core.git "$RUNNER_TEMP/bats-core"
         sudo "$RUNNER_TEMP/bats-core/install.sh" /usr/local
         bats --version
+
+    - name: Install shellcheck
+      shell: bash
+      env:
+        SHELLCHECK_VERSION: v0.11.0
+        SHELLCHECK_SHA256: 8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198
+      run: |
+        curl -sSfL --retry 3 --max-time 60 -o "$RUNNER_TEMP/shellcheck.tar.xz" \
+          "https://github.com/koalaman/shellcheck/releases/download/${SHELLCHECK_VERSION}/shellcheck-${SHELLCHECK_VERSION}.linux.x86_64.tar.xz"
+        echo "${SHELLCHECK_SHA256}  $RUNNER_TEMP/shellcheck.tar.xz" | sha256sum --check --strict
+        tar -xJf "$RUNNER_TEMP/shellcheck.tar.xz" -C "$RUNNER_TEMP"
+        sudo install -m 755 "$RUNNER_TEMP/shellcheck-${SHELLCHECK_VERSION}/shellcheck" /usr/local/bin/shellcheck
+        shellcheck --version | grep -F "version: ${SHELLCHECK_VERSION#v}"
 
     - name: Install shfmt
       shell: bash

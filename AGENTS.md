@@ -101,7 +101,7 @@ stow.sh/
 ├── .github/
 │   ├── actions/
 │   │   └── setup-tools/
-│   │       └── action.yml   # Installs the pinned bats and shfmt for the workflows
+│   │       └── action.yml   # Installs the pinned bats, shellcheck and shfmt for the workflows
 │   └── workflows/
 │       ├── ci.yml           # CI: lint + tests on pull requests and pushes to main
 │       └── release.yml      # CI: lint + test + artifacts (bundle, tarball, checksums) on tag push
@@ -586,6 +586,7 @@ chore: bump version to 0.9.0
 
 ### Shell Style
 
+- **Linter**: shellcheck, pinned to 0.11.0 in `mise.toml` and CI
 - **Formatter**: shfmt (configured in `.editorconfig`), pinned to 3.15.0 in
   `mise.toml` and CI; `make fmt` applies it
 - **Indentation**: 4 spaces
