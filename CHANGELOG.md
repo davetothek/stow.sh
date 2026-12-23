@@ -1,3 +1,89 @@
+## v0.21.0 (2026-12-23)
+
+### BREAKING CHANGE
+
+- `-i a b` and `-I a b` no longer read several patterns.
+Repeat the option: `-i a -i b`.
+
+### Feat
+
+- **stow**: share a directory between packages
+
+### Fix
+
+- **stow**: remove only a fold point of the package above a link path
+- **stow**: skip a path the package does not hold in an unstow
+- **args**: read the regex status from a command
+- **stow**: evict below a user's symlinked directory with working links
+- **stow**: name the remedy for a kept shared fold point
+- **stow**: name the remedy for a fold point below a user symlink
+- **stow**: sweep below a user's symlinked directory in an unstow
+- **stow**: sweep file links and symlinks in an unstow
+- **stow**: yield a directory without files to a fold point
+- **stow**: skip links of another package in an unstow
+- **xdg**: keep the barrier of a symlinked XDG directory
+- **stow**: keep a fold point whose names change in this run
+- **stow**: keep a fold point whose conditions fail in this run
+- **stow**: remove fully filtered fold points on unstow
+- **stow**: leave no empty directory after an unfold
+- **args**: report a symlinked package under its own name
+- word the pre-flight abort for every kind of error
+- **stow**: keep the files of a directory that the plan links as a whole
+- **stow**: detect a directory without write permission in the pre-flight
+- **stow**: free the paths of a package that a later action unstows
+- **stow**: accept a dangling link that the run takes apart
+- **stow**: refuse a link path inside the source directory
+- **stow**: keep annotated entries in the package on a stale unfold
+- **args**: reject an empty --ignore-glob value
+- **scan**: fail a package on a file name with a newline
+- **args**: accept a value attached to a short option
+- **args**: reject an invalid ignore regex
+- **args**: name a missing package and exit
+- **args**: reject a target inside the source or a package
+- print paths that start with a dash
+- **stow**: ignore a user path at a variant that is not active
+- **stow**: recognise the fold points of a symlinked package
+- **stow**: keep a stale fold point when git ls-files fails
+- **stow**: keep links of the same run during an unstow
+- **stow**: unstow a link to another variant of its path
+- **stow**: let one run replace an unstowed package
+- **stow**: find duplicate link paths in the pre-flight
+- **stow**: evict application state during a restow
+- **stow**: stop the parent cleanup at a symlink
+- **stow**: apply the outside-target guard to symlinks
+- **stow**: refuse to adopt a path of another type
+- **stow**: accept a root target in the force guard
+- **stow**: refuse to write through another package's fold point
+- **stow**: reject a link path below a non-directory
+- **stow**: report a failed filesystem command as an error
+- **args**: take one pattern per -i and -I
+- **conditions**: keep ID_LIKE out of os and add os-like
+- **args**: accept --verbose without a level
+- **args**: apply an action flag to the packages that follow it
+- **args**: use the physical cwd as the default source dir
+- **filter**: skip ignored files whose names git quotes
+- **stow**: keep a fold path out of unset's second expansion
+- **stow**: match the package path at a directory boundary
+- **stow**: compute links between paths that share only the root
+- **filter**: exclude deep descendants of a root-anchored pattern
+- **conditions**: match os against ID, ID_LIKE and the kernel name
+- keep package names inert in resolve cache invalidation
+- **args**: accept several packages and validate option values
+
+### Refactor
+
+- move package resolution to its own module
+- **stow**: split __create_link and share the dry-run branch
+- **fold**: move path and listing helpers into path.sh
+- **filter**: drop the per-file git ignore check
+- **filter**: classify stowignore patterns once, list the layers
+
+### Perf
+
+- **args**: read the argument state without a subshell
+- **stow**: read links in one process and list directories once
+- **stow**: bound the bookkeeping of a pre-flight pass
+
 ## v0.20.0 (2026-08-19)
 
 ### Fix
