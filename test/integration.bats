@@ -3494,3 +3494,24 @@ _fold_shared() {
         [ "$(readlink "$TARGET_DIR/d")" = "../dotfiles/b/d" ]
     done
 }
+
+@test "integration: a kept fold point of a package in the run names the remedy" {
+    local names before
+    _fold_shared
+    ln -s a "$SOURCE_DIR/a/app/lnk"
+    before="$(_snapshot)"
+
+    # Outside a git work tree, no rule tells what may move.
+    for names in "a b" "b a"; do
+        # shellcheck disable=SC2086
+        run "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -S $names
+        [ "$status" -eq 1 ]
+        [[ "$output" == *"unstow that package in an earlier run"* ]]
+        [ "$(_snapshot)" = "$before" ]
+    done
+
+    "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -D a
+    run "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -S a b
+    [ "$status" -eq 0 ]
+    [ "$(cat "$TARGET_DIR/app/a" "$TARGET_DIR/app/b")" = $'a\nb' ]
+}

@@ -892,7 +892,10 @@ stow_sh::__split_fold() {
     fi
     if [[ "$can_split" == true ]]; then
         stow_sh::__unfold_stale "$fold_link" "$source_dir" "$target_dir" "shared fold point" || return 1
-        [[ "$_stow_sh_fold_kept" == true ]] && can_split=false
+        if [[ "$_stow_sh_fold_kept" == true ]]; then
+            can_split=false
+            remedy="it serves entries that this run does not move, so unstow that package in an earlier run"
+        fi
     fi
     if [[ "$can_split" == false ]]; then
         stow_sh::__log_fold_conflict "$fold_link" "$source_dir" "$link_path" "$remedy"
