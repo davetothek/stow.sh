@@ -3515,3 +3515,40 @@ _fold_shared() {
     [ "$status" -eq 0 ]
     [ "$(cat "$TARGET_DIR/app/a" "$TARGET_DIR/app/b")" = $'a\nb' ]
 }
+
+@test "integration: an eviction below a symlink of the user leaves working links" {
+    local op before
+    mkdir -p "$SOURCE_DIR/a/.config/up/d/e" "$SOURCE_DIR/b/.config/up/d" "$SOURCE_DIR/c/.config/up"
+    git -C "$SOURCE_DIR" init -q
+    echo "state" > "$SOURCE_DIR/.gitignore"
+    echo "a" | tee "$SOURCE_DIR/a/.config/up/d/e/f" > "$SOURCE_DIR/a/.config/up/d/f"
+    echo "b" > "$SOURCE_DIR/b/.config/up/d/b"
+    echo "c" > "$SOURCE_DIR/c/.config/up/d"
+    export XDG_CONFIG_HOME="$TARGET_DIR/.config"
+
+    for op in "-S a" "-R a" "-S a b" "-S b -R a"; do
+        rm -rf "$TARGET_DIR" "$TEST_DIR/ext"
+        mkdir -p "$TARGET_DIR" "$TEST_DIR/ext/up"
+        echo "keep" > "$TEST_DIR/ext/up/keep"
+        ln -s ../ext "$TARGET_DIR/.config"
+        "$STOW_SH" -d "$SOURCE_DIR" -t "$TARGET_DIR" -S a
+        [ -L "$TEST_DIR/ext/up/d" ]
+        echo "state" > "$TARGET_DIR/.config/up/d/e/state"
+        # shellcheck disable=SC2086
+        run "$STOW_SH" -d "$SOURCE_DIR" -t "$TARGET_DIR" $op
+        [ "$status" -eq 0 ]
+        [ -z "$(find "$TEST_DIR/ext" -xtype l)" ]
+        [ "$(cat "$TARGET_DIR/.config/up/d/"{f,e/f,e/state})" = $'a\na\nstate' ]
+        [ ! -e "$SOURCE_DIR/a/.config/up/d/e/state" ]
+    done
+
+    # The directory has links, so the pre-flight finds the clash with a file.
+    rm -r "$TEST_DIR/ext/up/d"
+    ln -s ../../dotfiles/a/.config/up/d "$TEST_DIR/ext/up/d"
+    echo "state" > "$SOURCE_DIR/a/.config/up/d/state"
+    before="$(_snapshot)"
+    run "$STOW_SH" -d "$SOURCE_DIR" -t "$TARGET_DIR" -S a c
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"no changes made"* ]]
+    [ "$(_snapshot)" = "$before" ]
+}

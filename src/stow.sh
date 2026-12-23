@@ -552,9 +552,8 @@ stow_sh::__unlink_targets() {
 #   * A symlink where the package has a file or a symlink — an unstow deletes it
 #     if stow made it (__unlink_swept_link). A stow leaves it.
 #   * A real directory — descend: a deeper link can hide below it.
-#   * A foreign symlink to a directory — it stays. A stow links through it, so an
-#     unstow descends. A stow prunes, because an eviction has no safe place
-#     there.
+#   * A foreign symlink to a directory — it stays, and the walk descends, because
+#     a stow links through it.
 #   * Anything else — prune. Below a path that does not exist at the target,
 #     nothing is stowed. A path in the stow source directory is package
 #     content, not a target.
@@ -612,7 +611,7 @@ stow_sh::__sweep() {
                 else
                     stow_sh::__unlink_swept_fold "$link_path" "$real_path" "$link_target" "$pkg_dir" "$target_dir" || had_error=true
                 fi
-            elif [[ "$mode" == unstow && -d "$link_path" ]]; then
+            elif [[ -d "$link_path" ]]; then
                 # A link_target in the source directory gives no entry below:
                 # each real_path fails the source check above.
                 stow_sh::__sweep "$mode" "$pkg_dir" "${rel:+$rel/}$name" "$target_dir" "$link_target" || had_error=true
@@ -1316,16 +1315,17 @@ stow_sh::__check_ancestors() {
                     return 2
                 fi
                 _stow_sh_link_void=true
-            elif [[ -n "${_stow_sh_claimed_under[$dir]+set}" ]]; then
-                # A dry-run still sees a fold point that this pass takes apart.
-                _stow_sh_link_void=true
             elif stow_sh::__is_in_source "$ancestor_target" "$target_dir"; then
-                if stow_sh::__find_fold_package "$ancestor_target" "$dir" "$target_dir"; then
+                if [[ -n "${_stow_sh_claimed_under[$dir]+set}" ]]; then
+                    # A dry-run still sees a fold point that this pass takes apart.
+                    _stow_sh_link_void=true
+                elif stow_sh::__find_fold_package "$ancestor_target" "$dir" "$target_dir"; then
                     _stow_sh_shared_fold="$dir"
                     return 3
+                else
+                    stow_sh::__log_fold_conflict "$dir" "$ancestor_target" "$link_path"
+                    return 1
                 fi
-                stow_sh::__log_fold_conflict "$dir" "$ancestor_target" "$link_path"
-                return 1
             else
                 # The nearest symlink gives the full canonical path.
                 [[ "$_stow_sh_ancestor_foreign" == true ]] \
