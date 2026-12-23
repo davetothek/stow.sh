@@ -92,6 +92,7 @@ src/
   filter.sh          Path filtering (stowignore / git / regex / glob)
   scan.sh            Package directory scanner (find -type f)
   fold.sh            Directory folding + target resolution
+  resolve.sh         Package resolution: scan → filter → fold, cached
   stow.sh            Stow/unstow operations, conflict handling, auto-unfold
   xdg.sh             XDG fold barrier detection
   dotfiles.sh        --dotfiles name translation
@@ -146,6 +147,7 @@ main.sh
   ├── fold.sh       (→ log.sh, → path.sh, → args.sh)
   ├── xdg.sh        (→ log.sh, reads XDG_* env vars)
   ├── dotfiles.sh   (→ args.sh)
+  ├── resolve.sh    (→ log.sh, → args.sh, → filter.sh, → scan.sh, → fold.sh)
   └── stow.sh       (→ log.sh, → args.sh, → path.sh, → conditions.sh, → dotfiles.sh)
 ```
 

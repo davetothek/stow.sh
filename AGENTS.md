@@ -58,6 +58,7 @@ stow.sh/
 │   ├── filter.sh            # Path filtering engine (stowignore / git / regex / glob)
 │   ├── scan.sh              # Package directory scanner (find -type f)
 │   ├── fold.sh              # Directory folding + target resolution (annotation + barrier + exclusion aware)
+│   ├── resolve.sh           # Package resolution: scan → filter → fold, with a cache for each run
 │   ├── stow.sh              # Stow/unstow operations (symlink creation/removal, conflict handling, auto-unfold, stale fold points)
 │   ├── xdg.sh               # XDG fold barrier detection from environment variables
 │   ├── dotfiles.sh          # --dotfiles name translation (dot- ↔ . per path component)
@@ -124,7 +125,7 @@ bin/stow.sh  →  sets STOW_ROOT  →  exec src/main.sh "$@"
                                           │
                   sources: version.sh, log.sh, path.sh, args.sh, conditions.sh,
                            filter.sh, scan.sh, fold.sh, xdg.sh, dotfiles.sh,
-                           stow.sh
+                           resolve.sh, stow.sh
                   loads condition plugins (conditions.d/*.sh + user overrides)
                                           │
                                        main()
@@ -136,12 +137,13 @@ bin/stow.sh  →  sets STOW_ROOT  →  exec src/main.sh "$@"
                   begin_pass, then for restow, unstow, stow:
                   for each package: __apply_package()
                                           │
-                  __resolve_package_cached → resolve_package()
+                  __candidates_into → resolve_candidates()
                       load_stowignore     (.stowignore glob patterns)
                       scan_package        (find -type f)
                       filter_candidates   (stowignore + git + regex + glob)
+                  __targets_into, for a stow or restow
                       fold_targets        (fold points + individual files;
-                                           not for an unstow or --no-folding)
+                                           not with --no-folding)
                                           │
                   stow_package() / unstow_package() / restow_package()
                   (evaluate conditions, strip ## annotations,
@@ -334,7 +336,7 @@ child** of the source directory. A child directory that does not exist at the
 target becomes a directory symlink (folded); one that does recurses. This
 minimizes the number of symlinks.
 
-**Unstow behavior**: `main()` resolves unstow targets without folding, so an
+**Unstow behavior**: an unstow works on the candidates, without folding, so an
 unfolded tree comes down file by file. `__remove_covering_fold` removes a
 directory symlink into the package that lies above a link path, one time. A
 sweep then removes the fold points that no target covers (see Stale Fold Points).
@@ -452,6 +454,7 @@ main.sh
   ├── fold.sh       (folding — calls log.sh, path.sh, args.sh)
   ├── xdg.sh        (XDG barriers — calls log.sh, reads XDG_* env vars)
   ├── dotfiles.sh   (--dotfiles name translation — calls args.sh)
+  ├── resolve.sh    (scan → filter → fold for one package — calls log.sh, args.sh, filter.sh, scan.sh, fold.sh)
   └── stow.sh       (stow/unstow ops — calls log.sh, args.sh, path.sh, conditions.sh, dotfiles.sh)
 ```
 

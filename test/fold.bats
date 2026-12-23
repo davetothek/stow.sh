@@ -656,7 +656,7 @@ fold_all() {
 }
 
 @test "fold_targets writes no line for an empty candidate list" {
-    # resolve_package maps the output into an array. One empty line becomes a
+    # The caller maps the output into an array. One empty line becomes a
     # target with an empty name. `run` strips trailing newlines, so read the
     # output the way the caller reads it.
     local -a resolved
