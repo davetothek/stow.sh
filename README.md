@@ -174,6 +174,10 @@ An action applies to the packages that follow it (`vim -D bash` stows `vim` and
 unstows `bash`); packages before any action are stowed. With no package at all,
 the last action (default stow) covers every package.
 
+`-D` removes only the package's own links, like GNU Stow. A path where the
+package holds no link (your file or directory, or a link that leads elsewhere)
+stays, and a `~ skip` line names it.
+
 ## Ignoring files
 
 Four filters run in order; a path dropped by any of them is not stowed:
