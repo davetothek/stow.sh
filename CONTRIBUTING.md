@@ -147,8 +147,10 @@ main.sh
   ├── fold.sh       (→ log.sh, → path.sh, → args.sh)
   ├── xdg.sh        (→ log.sh, reads XDG_* env vars)
   ├── dotfiles.sh   (→ args.sh)
-  ├── resolve.sh    (→ log.sh, → args.sh, → filter.sh, → scan.sh, → fold.sh)
-  └── stow.sh       (→ log.sh, → args.sh, → path.sh, → conditions.sh, → dotfiles.sh)
+  ├── resolve.sh    (→ log.sh, → path.sh, → args.sh, → filter.sh, → scan.sh, → fold.sh,
+  │                  → conditions.sh, → dotfiles.sh)
+  └── stow.sh       (→ log.sh, → args.sh, → path.sh, → conditions.sh, → dotfiles.sh, → fold.sh,
+                     → resolve.sh)
 ```
 
 ### Naming conventions

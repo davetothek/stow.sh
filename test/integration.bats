@@ -1906,9 +1906,9 @@ EOF
     [ -L "$TARGET_DIR/.profile" ]
 }
 
-@test "integration: a prefix-named sibling package keeps its fold point" {
+@test "integration: a prefix-named sibling package keeps its files in a split" {
     # "vim" is a string prefix of "vim-extra". The fold point belongs to
-    # vim-extra, so vim must not unfold it, evict its files, or write below it.
+    # vim-extra, so vim must not evict its files or write into its directory.
     mkdir -p "$SOURCE_DIR/vim-extra/.config/app" "$SOURCE_DIR/vim/.config/app/sub"
     echo "x" > "$SOURCE_DIR/vim-extra/.config/app/x.conf"
     echo "y" > "$SOURCE_DIR/vim/.config/app/sub/y.conf"
@@ -1922,13 +1922,14 @@ EOF
     [ -L "$TARGET_DIR/.config/app" ]
 
     run "$STOW_SH" -d "$SOURCE_DIR" -t "$TARGET_DIR" -S vim
-    [ "$status" -eq 1 ]
-    [[ "$output" == *"Conflict: '$TARGET_DIR/.config/app' is a fold point of another package"* ]]
-    [[ "$output" != *"unfold"* ]]
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"+ unfold $TARGET_DIR/.config/app (shared fold point)"* ]]
     [[ "$output" != *"evict"* ]]
 
-    [ "$(readlink -f "$TARGET_DIR/.config/app")" = "$(readlink -f "$SOURCE_DIR/vim-extra/.config/app")" ]
+    [ "$(readlink -f "$TARGET_DIR/.config/app/x.conf")" = "$(readlink -f "$SOURCE_DIR/vim-extra/.config/app/x.conf")" ]
+    [ "$(cat "$TARGET_DIR/.config/app/sub/y.conf")" = "y" ]
     [ -f "$SOURCE_DIR/vim-extra/.config/app/x.conf" ]
+    [ ! -L "$SOURCE_DIR/vim-extra/.config/app/x.conf" ]
     [ ! -e "$SOURCE_DIR/vim-extra/.config/app/sub" ]
 }
 
@@ -1964,7 +1965,7 @@ EOF
     [ ! -e "$TEST_DIR/unmounted" ]
 }
 
-@test "integration: a fold point of another package is a conflict in each mode" {
+@test "integration: a file below a fold point of another package conflicts in each mode" {
     mkdir -p "$SOURCE_DIR/other/app" "$SOURCE_DIR/pkg/app"
     echo "theirs" > "$SOURCE_DIR/other/app/x"
     echo "ours" > "$SOURCE_DIR/pkg/.aaa"
@@ -1978,7 +1979,8 @@ EOF
     for mode in "" --force --adopt; do
         run "$STOW_SH" -G --no-xdg $mode -d "$SOURCE_DIR" -t "$TARGET_DIR" -S pkg
         [ "$status" -eq 1 ]
-        [[ "$output" == *"Conflict: '$TARGET_DIR/app' is a fold point of another package"* ]]
+        [[ "$output" == *"Conflict: both '$SOURCE_DIR/other/app/x' and '$SOURCE_DIR/pkg/app/x' map to '$TARGET_DIR/app/x'"* ]]
+        [ "$(readlink "$TARGET_DIR/app")" = "../dotfiles/other/app" ]
         [ ! -L "$TARGET_DIR/.aaa" ]
         [ "$(ls "$SOURCE_DIR/other/app")" = "x" ]
         [ "$(cat "$SOURCE_DIR/other/app/x")" = "theirs" ]
@@ -2131,21 +2133,39 @@ assert_aborts_unchanged() {
     assert_aborts_unchanged "$message" -R a -S b
 }
 
-@test "integration: two packages with one fold point abort with zero changes" {
-    mkdir -p "$SOURCE_DIR/a/app" "$SOURCE_DIR/b/app"
-    echo "a" > "$SOURCE_DIR/a/app/a"
-    echo "b" > "$SOURCE_DIR/b/app/b"
+@test "integration: two packages of one run share a directory in each order" {
+    mkdir -p "$SOURCE_DIR"/{a,b}/app/both "$SOURCE_DIR/a/app/only-a" "$SOURCE_DIR/b/app/only-b"
+    local name order
+    for name in a b; do
+        echo "$name" | tee "$SOURCE_DIR/$name/app/$name" "$SOURCE_DIR/$name/app/both/$name" \
+            > "$SOURCE_DIR/$name/app/only-$name/f"
+    done
+    # A file without a link needs no directory
+    mkdir -p "$SOURCE_DIR/b/app/only-a"
+    echo "no" > "$SOURCE_DIR/b/app/only-a/no##no"
 
-    assert_aborts_unchanged "map to '$TARGET_DIR/app'" -S a b
+    for order in "-S a b" "-S b a" "-R a -S b" "-R b a"; do
+        # shellcheck disable=SC2086
+        run "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" $order
+        [ "$status" -eq 0 ]
+        for name in a b; do
+            [ "$(readlink "$TARGET_DIR/app/$name")" = "../../dotfiles/$name/app/$name" ]
+            [ "$(readlink "$TARGET_DIR/app/both/$name")" = "../../../dotfiles/$name/app/both/$name" ]
+            [ "$(readlink "$TARGET_DIR/app/only-$name")" = "../../dotfiles/$name/app/only-$name" ]
+        done
+        run "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -D a b
+        [ "$status" -eq 0 ]
+        [ -z "$(ls -A "$TARGET_DIR")" ]
+    done
 }
 
-@test "integration: a link below a planned fold point aborts with zero changes" {
-    mkdir -p "$SOURCE_DIR/a/app" "$SOURCE_DIR/b/app"
-    echo "a" > "$SOURCE_DIR/a/app/a"
-    echo "b" > "$SOURCE_DIR/b/app/b"
+@test "integration: a file below a planned fold point aborts with zero changes" {
+    mkdir -p "$SOURCE_DIR/a/app/sub" "$SOURCE_DIR/b/app"
+    echo "a" > "$SOURCE_DIR/a/app/sub/a"
+    echo "b" > "$SOURCE_DIR/b/app/sub"
     echo "c" > "$SOURCE_DIR/b/app/c##no"
 
-    assert_aborts_unchanged "below the path '$TARGET_DIR/app' of '$SOURCE_DIR/a/app'" -S a b
+    assert_aborts_unchanged "map to '$TARGET_DIR/app/sub'" -S a b
 }
 
 @test "integration: a file over a planned directory aborts with zero changes" {
@@ -2357,7 +2377,7 @@ assert_aborts_unchanged() {
     [ -z "$(ls -A "$TARGET_DIR")" ]
 }
 
-@test "integration: a fold point of a symlinked package is a conflict in each mode" {
+@test "integration: a file below a fold point of a symlinked package conflicts in each mode" {
     mkdir -p "$TEST_DIR/ext/app" "$SOURCE_DIR/b/app"
     echo "a" > "$TEST_DIR/ext/app/shared"
     echo "b" > "$SOURCE_DIR/b/app/shared"
@@ -2369,7 +2389,8 @@ assert_aborts_unchanged() {
     for mode in "" --force --adopt; do
         run "$STOW_SH" -G --no-xdg --no-folding $mode -d "$SOURCE_DIR" -t "$TARGET_DIR" -S b
         [ "$status" -eq 1 ]
-        [[ "$output" == *"Conflict: '$TARGET_DIR/app' is a fold point of another package"* ]]
+        [[ "$output" == *"Conflict: both '$TEST_DIR/ext/app/shared' and '$SOURCE_DIR/b/app/shared' map to '$TARGET_DIR/app/shared'"* ]]
+        [ "$(readlink "$TARGET_DIR/app")" = "../ext/app" ]
         [ ! -L "$TEST_DIR/ext/app/shared" ]
         [ "$(cat "$TEST_DIR/ext/app/shared")" = "a" ]
         [ "$(cat "$SOURCE_DIR/b/app/shared")" = "b" ]
@@ -2992,4 +3013,169 @@ _snapshot() {
     [ ! -e "$TARGET_DIR/a" ]
     [ "$(cat "$TARGET_DIR/b" "$TARGET_DIR/c")" = $'b\nc' ]
     [ ! -e "$TEST_DIR/calls" ]
+}
+
+# ============================================================
+# Split of another package's fold point
+# ============================================================
+
+# Set up package a, folded at app, and package b with files in app too.
+_fold_shared() {
+    mkdir -p "$SOURCE_DIR/a/app/sub" "$SOURCE_DIR/a/app/both" "$SOURCE_DIR/b/app/both"
+    echo "a" | tee "$SOURCE_DIR/a/app/a" "$SOURCE_DIR/a/app/both/a" > "$SOURCE_DIR/a/app/sub/a"
+    echo "b" | tee "$SOURCE_DIR/b/app/b" > "$SOURCE_DIR/b/app/both/b"
+    "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -S a
+    [ "$(readlink "$TARGET_DIR/app")" = "../dotfiles/a/app" ]
+}
+
+@test "integration: a fold point of another package splits in each mode" {
+    local mode op src_before before
+    _fold_shared
+    src_before="$(find "$SOURCE_DIR" -printf '%P %y %l\n' | sort)"
+
+    for op in -S -R; do
+        for mode in "" --force --adopt; do
+            rm -rf "$TARGET_DIR"
+            mkdir "$TARGET_DIR"
+            "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -S a
+            before="$(_snapshot)"
+
+            run "$STOW_SH" -G --no-xdg -n $mode -d "$SOURCE_DIR" -t "$TARGET_DIR" "$op" b
+            [ "$status" -eq 0 ]
+            [ "$(grep -c "WOULD unfold $TARGET_DIR/app (shared fold point)" <<< "$output")" -eq 1 ]
+            [[ "$output" == *"WOULD link $TARGET_DIR/app/a -> ../../dotfiles/a/app/a"* ]]
+            [[ "$output" == *"WOULD link $TARGET_DIR/app/b -> ../../dotfiles/b/app/b"* ]]
+            [ "$(_snapshot)" = "$before" ]
+
+            run "$STOW_SH" -G --no-xdg $mode -d "$SOURCE_DIR" -t "$TARGET_DIR" "$op" b
+            [ "$status" -eq 0 ]
+            [ ! -L "$TARGET_DIR/app" ]
+            [ "$(readlink "$TARGET_DIR/app/a")" = "../../dotfiles/a/app/a" ]
+            [ "$(readlink "$TARGET_DIR/app/sub")" = "../../dotfiles/a/app/sub" ]
+            [ "$(cat "$TARGET_DIR/app/b" "$TARGET_DIR/app/both/a" "$TARGET_DIR/app/both/b")" = $'b\na\nb' ]
+            [ "$(find "$SOURCE_DIR" -printf '%P %y %l\n' | sort)" = "$src_before" ]
+        done
+    done
+}
+
+@test "integration: an unstow after a split leaves the links of the other package" {
+    _fold_shared
+    "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -S b
+    cp -a "$TARGET_DIR" "$TEST_DIR/split"
+
+    run "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -D a
+    [ "$status" -eq 0 ]
+    [ "$(cat "$TARGET_DIR/app/b" "$TARGET_DIR/app/both/b")" = $'b\nb' ]
+    [ "$(find "$TARGET_DIR" -type l | wc -l)" -eq 2 ]
+    run "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -D b
+    [ "$status" -eq 0 ]
+    [ -z "$(ls -A "$TARGET_DIR")" ]
+
+    rmdir "$TARGET_DIR"
+    mv "$TEST_DIR/split" "$TARGET_DIR"
+    run "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -D b
+    [ "$status" -eq 0 ]
+    [ "$(cat "$TARGET_DIR/app/a" "$TARGET_DIR/app/both/a" "$TARGET_DIR/app/sub/a")" = $'a\na\na' ]
+    [ -z "$(find "$TARGET_DIR" -xtype l)" ]
+    run "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -D a
+    [ "$status" -eq 0 ]
+    [ -z "$(ls -A "$TARGET_DIR")" ]
+}
+
+@test "integration: a split honours the names and conditions of the other package" {
+    mkdir -p "$SOURCE_DIR/a/dot-app" "$SOURCE_DIR/b/dot-app"
+    echo "a" > "$SOURCE_DIR/a/dot-app/rc"
+    echo "b" > "$SOURCE_DIR/b/dot-app/b"
+    "$STOW_SH" -G --no-xdg --dotfiles -d "$SOURCE_DIR" -t "$TARGET_DIR" -S a
+    [ -L "$TARGET_DIR/.app" ]
+    mv "$SOURCE_DIR/a/dot-app/rc" "$SOURCE_DIR/a/dot-app/dot-rc##extension.a"
+    echo "no" > "$SOURCE_DIR/a/dot-app/x##no"
+
+    run "$STOW_SH" -G --no-xdg --dotfiles -d "$SOURCE_DIR" -t "$TARGET_DIR" -S b
+    [ "$status" -eq 0 ]
+    [ "$(readlink "$TARGET_DIR/.app/.rc")" = "../../dotfiles/a/dot-app/dot-rc##extension.a" ]
+    [ "$(cat "$TARGET_DIR/.app/b")" = "b" ]
+    [ "$(find "$TARGET_DIR/.app" -mindepth 1 | wc -l)" -eq 2 ]
+}
+
+@test "integration: a fold point with an entry that is not a target does not split" {
+    local entry mode before
+    _fold_shared
+    git -C "$SOURCE_DIR" init -q
+    echo "state" > "$SOURCE_DIR/.gitignore"
+
+    for entry in ignored gitignored symlink deep; do
+        rm -f "$SOURCE_DIR/a/.stowignore" "$SOURCE_DIR/a/app/"{x,state,lnk} "$SOURCE_DIR/a/app/sub/state"
+        case "$entry" in
+            ignored)
+                echo "x" > "$SOURCE_DIR/a/app/x"
+                echo "x" > "$SOURCE_DIR/a/.stowignore"
+                ;;
+            gitignored) echo "state" > "$SOURCE_DIR/a/app/state" ;;
+            symlink) ln -s a "$SOURCE_DIR/a/app/lnk" ;;
+            deep) echo "state" > "$SOURCE_DIR/a/app/sub/state" ;;
+        esac
+        before="$(_snapshot)"
+        for mode in "" --force --adopt; do
+            run "$STOW_SH" --no-xdg $mode -d "$SOURCE_DIR" -t "$TARGET_DIR" -S b
+            [ "$status" -eq 1 ]
+            [[ "$output" == *"Conflict: '$TARGET_DIR/app' is a fold point of another package (-> '$SOURCE_DIR/a/app'), and it cannot come apart"* ]]
+            [[ "$output" == *"no changes made"* ]]
+            [ "$(_snapshot)" = "$before" ]
+        done
+    done
+
+    # With both packages in the run, the eviction rules apply in each order.
+    for mode in "a b" "b a"; do
+        rm -rf "$TARGET_DIR"
+        mkdir "$TARGET_DIR"
+        ln -s ../dotfiles/a/app "$TARGET_DIR/app"
+        echo "state" > "$SOURCE_DIR/a/app/sub/state"
+        # shellcheck disable=SC2086
+        run "$STOW_SH" --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -S $mode
+        [ "$status" -eq 0 ]
+        [ "$(grep -c "evict" <<< "$output")" -eq 1 ]
+        [ ! -e "$SOURCE_DIR/a/app/sub/state" ]
+        [ "$(cat "$TARGET_DIR/app/sub/state" "$TARGET_DIR/app/sub/a" "$TARGET_DIR/app/b")" = $'state\na\nb' ]
+    done
+}
+
+@test "integration: a fold point of a symlinked package splits" {
+    mkdir -p "$TEST_DIR/ext/app" "$SOURCE_DIR/b/app"
+    echo "a" > "$TEST_DIR/ext/app/a"
+    echo "b" > "$SOURCE_DIR/b/app/b"
+    ln -s ../ext "$SOURCE_DIR/a"
+    "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -S a
+    [ -L "$TARGET_DIR/app" ]
+
+    run "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -S b
+    [ "$status" -eq 0 ]
+    [ "$(readlink "$TARGET_DIR/app/a")" = "../../ext/app/a" ]
+    [ "$(cat "$TARGET_DIR/app/b")" = "b" ]
+}
+
+@test "integration: three packages share one directory over three runs" {
+    local name
+    for name in a b c; do
+        mkdir -p "$SOURCE_DIR/$name/x/y"
+        echo "$name" > "$SOURCE_DIR/$name/x/y/$name"
+        run "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -S "$name"
+        [ "$status" -eq 0 ]
+    done
+    [ "$(cat "$TARGET_DIR"/x/y/*)" = $'a\nb\nc' ]
+    run "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -D b c a
+    [ "$status" -eq 0 ]
+    [ -z "$(ls -A "$TARGET_DIR")" ]
+}
+
+@test "integration: a directory without files does not clash in a split" {
+    _fold_shared
+    mkdir "$SOURCE_DIR/b/app/sub"
+
+    run "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -S b
+    [ "$status" -eq 0 ]
+    [ "$(cat "$TARGET_DIR/app/sub/a" "$TARGET_DIR/app/b")" = $'a\nb' ]
+    run "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -D b a
+    [ "$status" -eq 0 ]
+    [ -z "$(ls -A "$TARGET_DIR")" ]
 }

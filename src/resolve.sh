@@ -10,8 +10,10 @@
 # on the candidates, because __remove_link reads the state of the filesystem.
 # A stow works on the targets.
 #
-# Depends on: log.sh, args.sh (is_folding_disabled), filter.sh, scan.sh,
-#             fold.sh
+# Depends on: log.sh, path.sh (ancestor walks), args.sh (is_folding_disabled and
+#             the package lists), filter.sh, scan.sh, fold.sh, conditions.sh
+#             (check_conditions, sanitize_path, has_annotation), dotfiles.sh
+#             (dotfiles_translate)
 
 # Fold barriers of the run, as --barrier=PATH flags for fold_targets. main()
 # fills the list from the XDG directories.
@@ -24,6 +26,36 @@ declare -ga _stow_sh_barrier_flags=()
 # before it resolves the package. --adopt and an eviction change a package
 # later, and the caller then drops its results with __forget_package.
 declare -gA _stow_sh_resolve_cache=()
+
+# Packages that failed to resolve. The first failure prints the error.
+declare -gA _stow_sh_resolve_failed=()
+
+# Directories that the run needs at the target: directory, relative to the
+# target → the package that links a file below it, or "*" for more than one.
+# __load_dir_owners fills the map one time for each run.
+declare -gA _stow_sh_dir_owners=()
+declare -g _stow_sh_owners_loaded=false
+
+# Compute the link path (relative to the target dir) for a resolved target.
+# Sets _stow_sh_link_rel (var-returning to avoid a subshell per target).
+#
+# Strips ## annotations, then applies --dotfiles translation (dot- → .).
+# Both steps are no-ops when not applicable, so this is safe for every target.
+#
+# Usage: stow_sh::__link_rel "dot-config##os.linux/init.lua"
+#        echo "$_stow_sh_link_rel"
+stow_sh::__link_rel() {
+    local target="$1"
+    _stow_sh_link_rel="$target"
+    if stow_sh::has_annotation "$target"; then
+        stow_sh::__sanitize_path_var "$target"
+        # shellcheck disable=SC2154  # set by __sanitize_path_var (conditions.sh)
+        _stow_sh_link_rel="$_stow_sh_sanitized"
+    fi
+    stow_sh::__dotfiles_translate_var "$_stow_sh_link_rel"
+    # shellcheck disable=SC2154  # set by __dotfiles_translate_var (dotfiles.sh)
+    _stow_sh_link_rel="$_stow_sh_dtrans"
+}
 
 # Output the candidates of a package, relative to the package root.
 #
@@ -92,15 +124,90 @@ stow_sh::__candidates_into() {
     local -n _candidates_out="$1"
     local key="candidates:$2" out
     if [[ -z "${_stow_sh_resolve_cache[$key]+set}" ]]; then
-        out="$(stow_sh::resolve_candidates "$2")" || return 1
+        [[ -z "${_stow_sh_resolve_failed[$2]+set}" ]] || return 1
+        if ! out="$(stow_sh::resolve_candidates "$2")"; then
+            _stow_sh_resolve_failed["$2"]=1
+            return 1
+        fi
         _stow_sh_resolve_cache["$key"]="$out"
     fi
     _candidates_out=()
     [[ -z "${_stow_sh_resolve_cache[$key]}" ]] || mapfile -t _candidates_out <<< "${_stow_sh_resolve_cache[$key]}"
 }
 
+# Check if the run links the files of a package.
+#
+# Usage: stow_sh::__is_linked_by_run pkg_dir
+# Returns: 0 if the run stows or restows it, 1 otherwise
+stow_sh::__is_linked_by_run() {
+    local package
+    # shellcheck disable=SC2154  # package lists, set by args.sh
+    for package in "${_stow_sh_stow_packages[@]}" "${_stow_sh_restow_targets[@]}"; do
+        [[ "$package" == "$1" ]] && return 0
+    done
+    return 1
+}
+
+# Record which directories the packages of the run need at the target. A file
+# whose conditions fail gets no link, so it needs none.
+#
+# Usage: stow_sh::__load_dir_owners
+# Sets: _stow_sh_dir_owners
+stow_sh::__load_dir_owners() {
+    [[ "$_stow_sh_owners_loaded" == false ]] || return 0
+    _stow_sh_owners_loaded=true
+
+    local package candidate dir
+    local -a pkg_candidates
+    for package in "${_stow_sh_stow_packages[@]}" "${_stow_sh_restow_targets[@]}"; do
+        # A failure is an error of the operation on that package.
+        stow_sh::__candidates_into pkg_candidates "$package" || continue
+        local -A dir_set=()
+        for candidate in "${pkg_candidates[@]}"; do
+            # The link phase logs the conditions.
+            stow_sh::check_conditions "$candidate" 2> /dev/null || continue
+            stow_sh::__mark_ancestors "$candidate" dir_set
+        done
+        for dir in "${!dir_set[@]}"; do
+            stow_sh::__link_rel "$dir"
+            if [[ "${_stow_sh_dir_owners[$_stow_sh_link_rel]:-$package}" == "$package" ]]; then
+                _stow_sh_dir_owners["$_stow_sh_link_rel"]="$package"
+            else
+                _stow_sh_dir_owners["$_stow_sh_link_rel"]="*"
+            fi
+        done
+    done
+}
+
+# Find the directories of a package that another package of the run needs too.
+# None of the two can fold such a directory.
+#
+# Usage: stow_sh::__find_shared_dirs pkg_dir candidate1 candidate2 ...
+# Sets: _stow_sh_shared_dirs — package-relative paths
+stow_sh::__find_shared_dirs() {
+    local pkg_dir="$1" package others=false
+    shift
+    _stow_sh_shared_dirs=()
+    for package in "${_stow_sh_stow_packages[@]}" "${_stow_sh_restow_targets[@]}"; do
+        [[ "$package" == "$pkg_dir" ]] || others=true
+    done
+    [[ "$others" == true ]] || return 0
+    stow_sh::__load_dir_owners
+
+    local candidate dir
+    local -A dir_set=()
+    for candidate in "$@"; do
+        stow_sh::__mark_ancestors "$candidate" dir_set
+    done
+    for dir in "${!dir_set[@]}"; do
+        stow_sh::__link_rel "$dir"
+        [[ "${_stow_sh_dir_owners[$_stow_sh_link_rel]:-$pkg_dir}" == "$pkg_dir" ]] || _stow_sh_shared_dirs+=("$dir")
+    done
+}
+
 # Read the targets of a package into the named array, through the cache. The
-# targets are the candidates, folded unless folding is disabled.
+# targets are the candidates, folded unless folding is disabled. The package
+# need not be one of the run: the split of a fold point resolves others.
 #
 # Usage: stow_sh::__targets_into array_name pkg_dir
 # Returns: 1 if resolution failed
@@ -113,7 +220,9 @@ stow_sh::__targets_into() {
         stow_sh::__candidates_into _resolve_list "$pkg_dir" || return 1
         if [[ ${#_resolve_list[@]} -gt 0 ]] && ! stow_sh::is_folding_disabled; then
             stow_sh::log debug 2 "Resolving fold targets..."
-            _stow_sh_resolve_cache["$key"]="$(stow_sh::fold_targets "${_stow_sh_barrier_flags[@]}" "$pkg_dir" -- "${_resolve_list[@]}")"
+            stow_sh::__find_shared_dirs "$pkg_dir" "${_resolve_list[@]}"
+            _stow_sh_resolve_cache["$key"]="$(stow_sh::fold_targets "${_stow_sh_barrier_flags[@]}" \
+                "${_stow_sh_shared_dirs[@]/#/--barrier=}" "$pkg_dir" -- "${_resolve_list[@]}")"
         else
             _stow_sh_resolve_cache["$key"]="${_stow_sh_resolve_cache["candidates:$pkg_dir"]}"
         fi

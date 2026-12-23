@@ -9,7 +9,11 @@ setup() {
     source "$BATS_TEST_DIRNAME/../src/path.sh"
     source "$BATS_TEST_DIRNAME/../src/args.sh"
     source "$BATS_TEST_DIRNAME/../src/conditions.sh"
+    source "$BATS_TEST_DIRNAME/../src/filter.sh"
+    source "$BATS_TEST_DIRNAME/../src/scan.sh"
+    source "$BATS_TEST_DIRNAME/../src/fold.sh"
     source "$BATS_TEST_DIRNAME/../src/dotfiles.sh"
+    source "$BATS_TEST_DIRNAME/../src/resolve.sh"
     source "$BATS_TEST_DIRNAME/../src/stow.sh"
 
     # Load built-in condition plugins

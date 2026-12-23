@@ -31,6 +31,7 @@
 - [Directory folding](#directory-folding)
   - [XDG fold barriers](#xdg-fold-barriers)
   - [Auto-unfold](#auto-unfold)
+  - [Shared directories](#shared-directories)
   - [Stale fold points](#stale-fold-points)
 - [Contributing](#contributing)
 - [License](#license)
@@ -98,7 +99,8 @@ found nothing is changed. Conflicts include:
 - an existing file or foreign symlink at a link path (`--force` overwrites it,
   `--adopt` moves a file into the package; neither removes a real directory)
 - two sources for one link path, from two packages or two true `##` variants
-- a link that would land inside another package's folded directory
+- another package's folded directory that cannot be
+  [split](#shared-directories)
 - a parent that is not a directory, or a directory without write permission
 - a link path inside the source directory or a package
 
@@ -115,7 +117,7 @@ Same model and core flags: `-S`/`-D`/`-R`, `-t`, `-d`, `--adopt`,
 | Per-package ignore file | `.stow-local-ignore` | [`.stowignore`](#stowignore) |
 | Regex (`-i`) / glob (`-I`) ignores | regex only | ✓ |
 | [XDG fold barriers](#xdg-fold-barriers) | – | ✓ |
-| Splitting another package's folded directory | ✓ | – |
+| Splitting another package's folded directory | ✓ | [✓](#shared-directories) |
 | [Stale fold point](#stale-fold-points) repair | – | ✓ |
 | `-p`/`--compat` | ✓ | – |
 | `.stow-global-ignore` | ✓ | – |
@@ -326,11 +328,26 @@ If a fold point meets an existing real directory at the target (say `~/.gnupg`
 with your private keys), stow.sh links the package's entries into it
 individually. Subdirectories missing at the target still fold.
 
-Two packages that ship the same new directory can conflict in one run, since
-each may want to fold it: stow them together with `--no-folding`. Unlike GNU Stow, stow.sh does not split a
-directory that an earlier run folded for another package. That is a conflict,
-and `--force` replaces the fold, dropping the other package's files from the
-target.
+### Shared directories
+
+Packages can share a directory. Packages of one run fold only what no other
+package of that run needs, in any order. When an earlier run folded the
+directory for another package, it is split: a real directory takes its place,
+and the files of both packages are linked there.
+
+```
+# An earlier run folded ~/.config/app for the package "base".
+$ stow.sh -S extra
++ stow extra (1 targets)
++ unfold ~/.config/app (shared fold point)
++ ~/.config/app/base.conf -> ../../dotfiles/base/.config/app/base.conf
++ ~/.config/app/extra.conf -> ../../dotfiles/extra/.config/app/extra.conf
+```
+
+A file that both packages ship is still a conflict. So is a folded directory
+that also serves something the other package does not stow (an ignored file, a
+symlink), since the split would hide it. Name both packages in one run then, and
+the rules for [stale fold points](#stale-fold-points) apply.
 
 ### Stale fold points
 
