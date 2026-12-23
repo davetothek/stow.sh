@@ -9,8 +9,8 @@
   `.editorconfig`)
 - [commitizen](https://commitizen-tools.github.io/commitizen/) for version bumps
 
-bats, shellcheck and shfmt are declared in `mise.toml` (shfmt pinned to the
-version CI installs), so with
+bats, shellcheck and shfmt are declared in `mise.toml` (shellcheck and shfmt
+pinned to the versions CI installs), so with
 [mise](https://mise.jdx.dev/) installed they are set up with:
 
 ```bash
@@ -180,7 +180,7 @@ test(integration): add auto-unfold end-to-end tests
 
 ## Shell style
 
-- **Linter**: shellcheck (must pass clean; run `make lint`)
+- **Linter**: shellcheck 0.11.0, as CI installs it (must pass clean; run `make lint`)
 - **Formatter**: shfmt (configured in `.editorconfig`; run `make fmt`)
 - **Indentation**: 4 spaces
 - **Error mode**: `set -euo pipefail` in all entrypoints

@@ -11,12 +11,12 @@
 # can silently verify nothing. Declaring them here puts them on PATH on cd
 # into the repo and keeps contributors on the same tools.
 #
-# CI uses the shellcheck from the runner image and installs bats and shfmt
-# through .github/actions/setup-tools rather than bootstrapping mise on the
-# runner.
+# CI installs bats, shellcheck and shfmt through .github/actions/setup-tools
+# rather than bootstrapping mise on the runner.
 
 [tools]
 bats = "latest"
-shellcheck = "latest"
-# Same release as .github/actions/setup-tools, so local and CI format alike.
+# Same releases as .github/actions/setup-tools, so local and CI lint and
+# format alike.
+shellcheck = "0.11.0"
 shfmt = "3.15.0"
