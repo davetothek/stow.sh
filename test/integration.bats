@@ -3305,3 +3305,67 @@ _fold_shared() {
     done
     [ "$(readlink "$TARGET_DIR/d/links")" = "../../dotfiles/a/d/links" ]
 }
+
+@test "integration: unstow removes the links of files that the filter removes" {
+    local before
+    # up/d folds, up/e does not. The user keeps files beside both.
+    mkdir -p "$SOURCE_DIR/a/up/d" "$SOURCE_DIR/b/up" "$TARGET_DIR/up/d"
+    echo "a" | tee "$SOURCE_DIR/a/"{x,y,z,up/d/x,"up/d/y##extension"} > /dev/null
+    echo "b" > "$SOURCE_DIR/b/up/b"
+    echo "user" > "$TARGET_DIR/up/d/user"
+    ln -s x "$SOURCE_DIR/a/up/d/lnk"
+    ln -s gone "$SOURCE_DIR/a/up/d/dangling"
+    "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -S a b
+    printf 'x\ny*\n' > "$SOURCE_DIR/a/.stowignore"
+    # Links of the user: to the same file in another form, and to another file.
+    ln -sfn "$SOURCE_DIR/a/x" "$TARGET_DIR/x"
+    before="$(_snapshot)"
+
+    run "$STOW_SH" -G --no-xdg -n -d "$SOURCE_DIR" -t "$TARGET_DIR" -D a
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"WOULD unlink $TARGET_DIR/y"* ]]
+    [[ "$output" == *"WOULD unlink $TARGET_DIR/up/d/y"* ]]
+    [ "$(_snapshot)" = "$before" ]
+
+    run "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -D a
+    [ "$status" -eq 0 ]
+    [ "$(cd "$TARGET_DIR" && find . -mindepth 1 | sort)" = $'./up\n./up/b\n./up/d\n./up/d/user\n./x' ]
+    [ "$(cat "$TARGET_DIR/up/b")" = "b" ]
+}
+
+@test "integration: unstow removes the symlinks that an auto-unfold linked" {
+    mkdir -p "$SOURCE_DIR/a/d" "$TARGET_DIR/d"
+    echo "x" > "$SOURCE_DIR/a/d/x"
+    echo "user" > "$TARGET_DIR/d/user"
+    # The entry leads out of the package, and one has an annotation.
+    ln -s ../../../home/d/user "$SOURCE_DIR/a/d/lnk"
+    ln -s x "$SOURCE_DIR/a/d/lnk##no"
+    "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -S a
+    [ "$(readlink "$TARGET_DIR/d/lnk")" = "../../dotfiles/a/d/lnk" ]
+    [ -L "$TARGET_DIR/d/lnk##no" ]
+
+    run "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -D a
+    [ "$status" -eq 0 ]
+    [ "$(ls -A "$TARGET_DIR/d")" = "user" ]
+
+    # The same in a run that restows the package first.
+    "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -S a
+    run "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -R a -D a
+    [ "$status" -eq 0 ]
+    [ "$(ls -A "$TARGET_DIR/d")" = "user" ]
+}
+
+@test "integration: unstow with a one-off filter removes the matching links too" {
+    mkdir -p "$SOURCE_DIR/a" "$SOURCE_DIR/b"
+    echo "a" | tee "$SOURCE_DIR/a/x" > "$SOURCE_DIR/a/y"
+    echo "b" > "$SOURCE_DIR/b/x"
+    "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -S a
+
+    # The filtered path is free for b in the same run, as the pre-flight shows.
+    run "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -D a -S b
+    [ "$status" -eq 0 ]
+    "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -D b -S a
+    run "$STOW_SH" -G --no-xdg -I x -d "$SOURCE_DIR" -t "$TARGET_DIR" -D a
+    [ "$status" -eq 0 ]
+    [ -z "$(ls -A "$TARGET_DIR")" ]
+}

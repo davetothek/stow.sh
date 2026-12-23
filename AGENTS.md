@@ -347,7 +347,7 @@ minimizes the number of symlinks.
 **Unstow behavior**: an unstow works on the candidates, without folding, so an
 unfolded tree comes down file by file. `__remove_covering_fold` removes a
 directory symlink into the package that lies above a link path, one time. A
-sweep then removes the fold points that no target covers (see Stale Fold Points).
+sweep then removes the links that no target covers (see Stale Fold Points).
 `__remove_link` also handles a directory source over a real directory, through
 `__each_child`. The parent cleanup of `__unlink` removes empty directories and
 stops at a symlink. A user's file or symlink at the link path is an error,
@@ -433,7 +433,7 @@ package.
 
 **The sweep**: the per-file detection needs a planned link below the fold
 point, and a fold point whose whole subtree the filter removed has none.
-`__sweep_folds` closes that gap: before the link loop, it walks the package's
+`__sweep` closes that gap: before the link loop, it walks the package's
 directories, computes each one's link path, and hands any package-pointing
 symlink that the plan does not hold to `__unfold_stale`. It
 prunes at planned fold points, foreign symlinks, and paths absent from the
@@ -441,11 +441,20 @@ target, so it costs a few lstat calls per run. `restow_package` runs the sweep
 before its unstow phase, because the unstow deletes a fold point without a look
 at the files that it serves.
 
-A bare `-D` runs the same walk after its unlink loop, with an empty plan.
-`__unlink_swept` deletes each fold point that is still there and that belongs to
-the package under its own path. An unstow moves no file: what the fold point
-served, also untracked application state, stays in the package directory, and a
-warning names that directory.
+A bare `-D` runs the same walk after its unlink loop, with an empty plan, and
+deletes the links of the package that are still there:
+
+- `__unlink_swept_fold` — a fold point that belongs to the package under its own
+  path. An unstow moves no file: what the fold point served, also untracked
+  application state, stays in the package directory, and a warning names that
+  directory.
+- `__unlink_swept_link` — a link to a filtered file, or to a symlink of the
+  package that an auto-unfold linked. The link content must equal what stow
+  writes for that entry, so a link of the user or of another package stays.
+
+The filters of an unstow therefore do not protect a link: `-D pkg -I PATTERN`
+removes the matching links too. A stow or a restow leaves the link of a file that
+became filtered.
 
 ### Shared Directories
 

@@ -411,7 +411,7 @@ stow_sh::__plan_and_sweep() {
     # Sweep for stale fold points before the link loop. The loop's own
     # detection needs a planned link below a fold point, and a fold point
     # whose whole subtree the filter removed has none.
-    stow_sh::__sweep_folds stow_sh::__unfold_swept "$pkg_dir" "" "$target_dir"
+    stow_sh::__sweep stow "$pkg_dir" "" "$target_dir"
 }
 
 # Record the plan for a package: the link paths and the package paths of its
@@ -478,9 +478,9 @@ stow_sh::__link_targets() {
     return 0
 }
 
-# Unstow a package: remove the links of the resolved targets, then the fold
-# points that no target covers. The filter can remove a whole folded directory
-# from the targets, and its fold point still points into the package.
+# Unstow a package: remove the links of the resolved targets, then the links of
+# the package that no target covers. The filter can remove a file or a whole
+# folded directory from the targets, and a symlink of the package is never one.
 #
 # Usage: stow_sh::unstow_package pkg_dir target_dir target1 target2 ...
 # Returns: 0 on success, 1 if any target had an error
@@ -490,7 +490,7 @@ stow_sh::unstow_package() {
 
     # The sweep prunes at planned links, and an unstow plans none.
     _stow_sh_planned_links=()
-    stow_sh::__sweep_folds stow_sh::__unlink_swept "$1" "" "$2" || had_error=true
+    stow_sh::__sweep unstow "$1" "" "$2" || had_error=true
 
     [[ "$had_error" == true ]] && return 1
     return 0
@@ -535,22 +535,23 @@ stow_sh::__unlink_targets() {
 
 # --- Internal helpers ---
 
-# Walk the package's directories and apply an operation to each fold point that
-# the plan does not hold.
+# Walk the package and handle each of its links that no target covers.
 #
 # The per-file detection in __create_link and __remove_link needs a target
 # below the fold point. A fold point whose whole subtree the filter removed
-# has none, so no file ever finds it (#5). This sweep checks the fold points
-# directly: for each package directory, compute its link path and look at the
-# target.
+# has none, so no file ever finds it (#5). This sweep checks the target
+# directly: for each package entry, compute its link path and look there.
 #
 #   * A path the plan holds — prune. As a symlink, it is a correct fold
 #     point that serves everything below it. As a real directory, the
 #     link loop auto-unfolds it and links its children, so every fold
 #     point below it serves planned content.
-#   * A symlink into the package that the plan does not hold — stale.
-#     The operation handles it: __unfold_swept or __unlink_swept.
-#   * A real directory — descend: a deeper fold point can hide below it.
+#   * A symlink where the package has a directory, into the package, that the
+#     plan does not hold — stale. A stow takes the fold point apart under the
+#     usual rules (__unfold_stale). An unstow deletes it (__unlink_swept_fold).
+#   * A symlink where the package has a file or a symlink — an unstow deletes it
+#     if stow made it (__unlink_swept_link). A stow leaves it.
+#   * A real directory — descend: a deeper link can hide below it.
 #   * Anything else — prune. A foreign symlink is not stow's, and below a
 #     path that does not exist at the target, nothing is stowed. A path in the
 #     stow source directory is package content, not a target.
@@ -558,48 +559,53 @@ stow_sh::__unlink_targets() {
 # The walk descends only where the target mirrors the package with real
 # directories, so the cost is a few lstat calls per run.
 #
-# Usage: stow_sh::__sweep_folds op pkg_dir rel target_dir
-#   op — function to call as: op fold_link source_dir pkg_dir target_dir
-#        (source_dir is the canonical path that the link points to)
+# Usage: stow_sh::__sweep stow|unstow pkg_dir rel target_dir
 #   rel — package-relative directory, "" at the package root
-# Returns: 0 on success, 1 if the operation reported an error
-stow_sh::__sweep_folds() {
-    local op="$1"
+# Returns: 0 on success, 1 if an operation reported an error
+stow_sh::__sweep() {
+    local mode="$1"
     local pkg_dir="$2"
     local rel="$3"
     local target_dir="$4"
 
-    local abs="$pkg_dir${rel:+/$rel}"
     local had_error=false
-    local entry name child_rel link_path
-    stow_sh::__list_dir "$abs"
+    local entry name link_path is_dir link_target
+    stow_sh::__list_dir "$pkg_dir${rel:+/$rel}"
     # shellcheck disable=SC2154  # set by __list_dir (path.sh)
     for entry in "${_stow_sh_entries[@]}"; do
-        [[ -d "$entry" && ! -L "$entry" ]] || continue
+        is_dir=false
+        [[ -d "$entry" && ! -L "$entry" ]] && is_dir=true
+        [[ "$is_dir" == true || "$mode" == unstow ]] || continue
         name="${entry##*/}"
         [[ -z "$rel" && "$name" == ".git" ]] && continue
-        child_rel="${rel:+$rel/}$name"
-        stow_sh::__link_rel "$child_rel"
+        stow_sh::__link_rel "${rel:+$rel/}$name"
         link_path="${target_dir%/}/$_stow_sh_link_rel"
+        if [[ -L "$entry" ]]; then
+            # The scan never emits a symlink, so its annotation stays in the
+            # name of the link.
+            stow_sh::__dotfiles_translate_var "$name"
+            link_path="${link_path%/*}/$_stow_sh_dtrans"
+        fi
 
         # The plan covers this path — prune, whatever its current form.
         [[ -n "${_stow_sh_planned_links[$link_path]+set}" ]] && continue
         stow_sh::__is_vacated "$link_path" "$target_dir" && continue
         stow_sh::__is_in_source "$link_path" "$target_dir" && continue
 
-        if [[ -L "$link_path" ]]; then
-            local _sweep_target
-            _sweep_target="$(readlink -f "$link_path")"
-            if stow_sh::__is_within "$_sweep_target" "$pkg_dir"; then
-                "$op" "$link_path" "$_sweep_target" "$pkg_dir" "$target_dir" || had_error=true
-            fi
+        if [[ "$is_dir" == false ]]; then
+            stow_sh::__unlink_swept_link "$entry" "$link_path" "$target_dir" || had_error=true
+        elif [[ -L "$link_path" ]]; then
+            link_target="$(readlink -f "$link_path")"
             # After the operation, the target below holds only fresh content.
             # A kept or foreign symlink hides nothing of stow's. No descent.
-            continue
-        fi
-
-        if [[ -d "$link_path" ]]; then
-            stow_sh::__sweep_folds "$op" "$pkg_dir" "$child_rel" "$target_dir" || had_error=true
+            stow_sh::__is_within "$link_target" "$pkg_dir" || continue
+            if [[ "$mode" == stow ]]; then
+                stow_sh::__unfold_stale "$link_path" "$link_target" "$target_dir" || had_error=true
+            else
+                stow_sh::__unlink_swept_fold "$link_path" "$link_target" "$pkg_dir" "$target_dir" || had_error=true
+            fi
+        elif [[ -d "$link_path" ]]; then
+            stow_sh::__sweep "$mode" "$pkg_dir" "${rel:+$rel/}$name" "$target_dir" || had_error=true
         fi
     done
 
@@ -607,27 +613,40 @@ stow_sh::__sweep_folds() {
     return 0
 }
 
-# Sweep operation of a stow: take a stale fold point apart under the usual
-# rules (eviction, the tracked-file guard, --no-evict, dry-run).
-#
-# Usage: stow_sh::__unfold_swept fold_link source_dir pkg_dir target_dir
-stow_sh::__unfold_swept() {
-    stow_sh::__unfold_stale "$1" "$2" "$4"
-}
-
-# Sweep operation of an unstow: delete a fold point of the package. An unstow
+# Delete a fold point of the package that the sweep of an unstow found. An unstow
 # moves no file, so the warning names the place of what the fold point served.
 #
 # A dry-run still sees a symlink where this pass makes a link or a directory.
 # A user's link to another path of the package stays.
 #
-# Usage: stow_sh::__unlink_swept fold_link source_dir pkg_dir target_dir
+# Usage: stow_sh::__unlink_swept_fold fold_link source_dir pkg_dir target_dir
 # Returns: 0 on success, 1 if a command failed or would fail
-stow_sh::__unlink_swept() {
+stow_sh::__unlink_swept_fold() {
     [[ -z "${_stow_sh_claims[$1]+set}" && -z "${_stow_sh_claimed_under[$1]+set}" ]] || return 0
     stow_sh::__is_own_link "$2" "$1" "$3" "$4" || return 0
     stow_sh::__unlink "$1" "$4" || return 1
     stow_sh::is_preflight || stow_sh::log warn "Fold point '$1' served filtered files. They stay in the package at '$2'."
+}
+
+# Delete the link to a file or a symlink of the package that the sweep of an
+# unstow found: a filtered file, or a symlink that an auto-unfold linked.
+#
+# The link must have the exact content that stow writes for the entry. A link
+# that resolves to the same file can be one of the user, or the entry can be a
+# symlink to a file of another package.
+#
+# Usage: stow_sh::__unlink_swept_link entry link_path target_dir
+#   entry — path of the file or symlink in the package
+# Returns: 0 on success, 1 if a command failed or would fail
+stow_sh::__unlink_swept_link() {
+    [[ -L "$2" ]] || return 0
+    [[ "${_stow_sh_claims[$2]:-$1}" == "$1" && -z "${_stow_sh_claimed_under[$2]+set}" ]] || return 0
+    stow_sh::__readlink_cached "$2"
+    stow_sh::__parent_of "$2"
+    stow_sh::__relpath "$_stow_sh_parent" "$1"
+    # shellcheck disable=SC2154  # set by __relpath (path.sh)
+    [[ "$_stow_sh_readlink" == "$_stow_sh_rel" ]] || return 0
+    stow_sh::__unlink "$2" "$3"
 }
 
 # Take a stale fold point apart. Replace the directory symlink with a real
