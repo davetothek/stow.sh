@@ -3228,3 +3228,22 @@ _fold_shared() {
     [ "$status" -eq 0 ]
     [ "$(cat "$TARGET_DIR/d/x" "$TARGET_DIR/d/sub/s" "$TARGET_DIR/d/y")" = $'x\ns\ny' ]
 }
+
+@test "integration: a symlinked XDG directory of the user stays in each mode" {
+    local mode
+    mkdir -p "$SOURCE_DIR/a/.config/d" "$TEST_DIR/ext"
+    echo "x" > "$SOURCE_DIR/a/.config/d/x"
+    echo "keep" > "$TEST_DIR/ext/keep"
+
+    for mode in "" --force --adopt; do
+        rm -rf "$TARGET_DIR" "$TEST_DIR/ext/d"
+        mkdir "$TARGET_DIR"
+        ln -s ../ext "$TARGET_DIR/.config"
+        XDG_CONFIG_HOME="$TARGET_DIR/.config" \
+            run "$STOW_SH" -G $mode -d "$SOURCE_DIR" -t "$TARGET_DIR" -S a
+        [ "$status" -eq 0 ]
+        [ "$(readlink "$TARGET_DIR/.config")" = "../ext" ]
+        [ "$(readlink "$TEST_DIR/ext/d")" = "../dotfiles/a/.config/d" ]
+        [ "$(cat "$TARGET_DIR/.config/d/x" "$TARGET_DIR/.config/keep")" = $'x\nkeep' ]
+    done
+}

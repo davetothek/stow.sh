@@ -244,6 +244,9 @@ XDG directories (derived from set `XDG_*` environment variables) act as fold bar
 - **Fold stops at the barrier** — the XDG directory itself cannot be a symlink
 - **Children can still fold** — e.g. `.config/nvim/` can be symlinked as a whole
 - **Ancestors are protected** — if `.local/share` is a barrier, `.local` also cannot fold
+- **A symlink of the user stays** — `~/.config → /elsewhere` is a barrier under
+  the path as written, and links go through it. The canonical path is a barrier
+  too, if it lies below the target
 - **On by default** — disable with `--no-xdg`
 
 Checked variables: `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_STATE_HOME`,
