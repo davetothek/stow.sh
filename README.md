@@ -90,7 +90,7 @@ Every change is reported on stdout:
 |--------|---------|
 | `+` | created (link, unfold, evict, adopt, force) |
 | `-` | removed |
-| `~` | skipped (conditions not met) |
+| `~` | skipped (conditions not met, or a path `-D` leaves alone) |
 | `?` | would happen (dry-run) |
 
 Runs are **all-or-nothing**: conflicts are checked up front, and if any are
