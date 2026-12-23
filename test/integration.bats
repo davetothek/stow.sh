@@ -1824,17 +1824,6 @@ EOF
     [ -L "$TARGET_DIR/.rc" ]
 }
 
-@test "integration: a file name with a newline fails the run with no changes" {
-    mkdir -p "$SOURCE_DIR/good" "$SOURCE_DIR/bad"
-    touch "$SOURCE_DIR/good/.rc" "$SOURCE_DIR/bad/"$'two\nlines'
-
-    run "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" good bad
-    [ "$status" -eq 1 ]
-    [[ "$output" == *"newline are not supported"* ]]
-    [[ "$output" != *"Source does not exist"* ]]
-    [ ! -e "$TARGET_DIR/.rc" ]
-}
-
 @test "integration: an action flag apart from its package acts on that package only" {
     mkdir -p "$SOURCE_DIR/vim" "$SOURCE_DIR/bash"
     echo "v" > "$SOURCE_DIR/vim/.vimrc"
@@ -3634,4 +3623,165 @@ _fold_shared() {
     [ -L "$TARGET_DIR/d" ]
     [ "$(readlink "$TARGET_DIR/d")" = "$SOURCE_DIR/a" ]
     [ -f "$SOURCE_DIR/a/d/f" ]
+}
+
+# ============================================================
+# File names with a newline
+# ============================================================
+
+@test "integration: names with a newline stow, restow and unstow" {
+    local pkg="$SOURCE_DIR/pkg"
+    mkdir -p "$pkg/"$'dir\n1/sub\n' "$pkg/plain" "$TARGET_DIR/"$'dir\n1'
+    echo "a" > "$pkg/"$'two\nlines'
+    echo "b" > "$pkg/"$'trailing\n'
+    echo "c" > "$pkg/"$'dir\n1/sub\n/f\n'
+    echo "d" > "$pkg/plain/"$'\nleading'
+    echo "user" > "$TARGET_DIR/"$'dir\n1/user'
+    local before action
+    before="$(_snapshot)"
+
+    local -a flags
+    for flags in "" --no-folding; do
+        for action in -S -R -R; do
+            run "$STOW_SH" -G --no-xdg ${flags:+"$flags"} -d "$SOURCE_DIR" -t "$TARGET_DIR" "$action" pkg
+            [ "$status" -eq 0 ]
+            [ "$(cat "$TARGET_DIR/"$'two\nlines')" = "a" ]
+            [ "$(cat "$TARGET_DIR/"$'trailing\n')" = "b" ]
+            [ "$(cat "$TARGET_DIR/"$'dir\n1/sub\n/f\n')" = "c" ]
+            [ "$(cat "$TARGET_DIR/plain/"$'\nleading')" = "d" ]
+            if [[ -z "$flags" ]]; then
+                # Both a free path and a path next to a file of the user fold.
+                [ -L "$TARGET_DIR/plain" ]
+                [ -L "$TARGET_DIR/"$'dir\n1/sub\n' ]
+            else
+                [ -L "$TARGET_DIR/"$'dir\n1/sub\n/f\n' ]
+            fi
+        done
+        # The report prints the name as it is.
+        [[ "$output" == *"+ $TARGET_DIR/"$'two\nlines -> ../dotfiles/pkg/two\nlines'* ]]
+
+        run "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -D pkg
+        [ "$status" -eq 0 ]
+        [ "$(_snapshot)" = "$before" ]
+    done
+}
+
+@test "integration: a name with a newline conflicts with zero changes" {
+    mkdir -p "$SOURCE_DIR/a" "$SOURCE_DIR/b"
+    touch "$SOURCE_DIR/a/"$'x\ny' "$SOURCE_DIR/b/.rc" "$SOURCE_DIR/b/"$'x\ny'
+    before="$(_snapshot)"
+
+    run "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -S a b
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"both '$SOURCE_DIR/a/"$'x\ny'"'"* ]]
+    [ "$(_snapshot)" = "$before" ]
+}
+
+@test "integration: names with a newline work with annotations and --dotfiles" {
+    local pkg="$SOURCE_DIR/pkg"
+    mkdir -p "$pkg/"$'dot-d\n1##!no/dot-in\n' "$pkg/"$'skip\n##no'
+    echo "a" > "$pkg/"$'dot-rc\n##!no'
+    echo "b" > "$pkg/"$'dot-d\n1##!no/dot-in\n/f'
+    echo "c" > "$pkg/"$'skip\n##no/f'
+    echo "e" > "$pkg/"$'top\n##no'
+    local before action
+    before="$(_snapshot)"
+
+    for action in -S -R; do
+        run "$STOW_SH" -G --no-xdg --dotfiles -d "$SOURCE_DIR" -t "$TARGET_DIR" "$action" pkg
+        [ "$status" -eq 0 ]
+        [ "$(cat "$TARGET_DIR/"$'.rc\n')" = "a" ]
+        [ "$(cat "$TARGET_DIR/"$'.d\n1/.in\n/f')" = "b" ]
+        [ -L "$TARGET_DIR/"$'.d\n1/.in\n' ]
+        [ ! -e "$TARGET_DIR/"$'skip\n' ]
+        [ ! -e "$TARGET_DIR/"$'top\n' ]
+    done
+
+    run "$STOW_SH" -G --no-xdg --dotfiles -d "$SOURCE_DIR" -t "$TARGET_DIR" -D pkg
+    [ "$status" -eq 0 ]
+    [ "$(_snapshot)" = "$before" ]
+}
+
+@test "integration: names with a newline pass the .stowignore and git filters" {
+    local pkg="$SOURCE_DIR/pkg"
+    git -C "$TEST_DIR" init -q dotfiles
+    mkdir -p "$pkg/"$'d\n1'
+    touch "$pkg/"$'a\n.bak' "$pkg/"$'a\n.log' "$pkg/"$'a\n.txt' "$pkg/"$'d\n1/x.bak' "$pkg/"$'d\n1/y'
+    echo '*.bak' > "$pkg/.stowignore"
+    echo '*.log' > "$SOURCE_DIR/.gitignore"
+
+    run "$STOW_SH" -g --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -S pkg
+    [ "$status" -eq 0 ]
+    [ -L "$TARGET_DIR/"$'a\n.txt' ]
+    [ -L "$TARGET_DIR/"$'d\n1/y' ]
+    [ ! -e "$TARGET_DIR/"$'a\n.bak' ]
+    [ ! -e "$TARGET_DIR/"$'a\n.log' ]
+    [ ! -e "$TARGET_DIR/"$'d\n1/x.bak' ]
+}
+
+@test "integration: a stale fold point with newlines evicts the filtered file" {
+    local pkg="$SOURCE_DIR/pkg" action
+    for action in -S -R; do
+        rm -rf "$SOURCE_DIR" "$TARGET_DIR"
+        mkdir -p "$pkg/"$'app\n' "$TARGET_DIR"
+        echo "conf" > "$pkg/"$'app\n/conf\n1'
+        git -C "$TEST_DIR" init -q dotfiles
+        git -C "$SOURCE_DIR" add -A
+        "$STOW_SH" --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -S pkg
+        [ -L "$TARGET_DIR/"$'app\n' ]
+        echo "state" > "$TARGET_DIR/"$'app\n/sta\nte\n'
+        printf '%s\n' 'sta*' > "$SOURCE_DIR/.gitignore"
+
+        run "$STOW_SH" --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" "$action" pkg
+        [ "$status" -eq 0 ]
+        [ ! -L "$TARGET_DIR/"$'app\n' ]
+        [ -L "$TARGET_DIR/"$'app\n/conf\n1' ]
+        [ "$(cat "$TARGET_DIR/"$'app\n/conf\n1')" = "conf" ]
+        [ ! -L "$TARGET_DIR/"$'app\n/sta\nte\n' ]
+        [ "$(cat "$TARGET_DIR/"$'app\n/sta\nte\n')" = "state" ]
+        [ ! -e "$pkg/"$'app\n/sta\nte\n' ]
+    done
+
+    # A tracked file with such a name blocks the eviction.
+    rm -rf "$SOURCE_DIR" "$TARGET_DIR"
+    mkdir -p "$pkg/"$'app\n' "$TARGET_DIR"
+    touch "$pkg/"$'app\n/conf\n1' "$pkg/"$'app\n/tra\ncked'
+    git -C "$TEST_DIR" init -q dotfiles
+    git -C "$SOURCE_DIR" add -A
+    "$STOW_SH" --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -S pkg
+    run "$STOW_SH" --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -I '*tra*' -S pkg
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"git tracks it"* ]]
+    [ -L "$TARGET_DIR/"$'app\n' ]
+}
+
+@test "integration: two packages share a directory with a newline in its name" {
+    mkdir -p "$SOURCE_DIR/a/"$'d\n' "$SOURCE_DIR/b/"$'d\n'
+    touch "$SOURCE_DIR/a/"$'d\n/a' "$SOURCE_DIR/b/"$'d\n/b'
+    "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -S a
+    [ -L "$TARGET_DIR/"$'d\n' ]
+
+    run "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -S b
+    [ "$status" -eq 0 ]
+    [ ! -L "$TARGET_DIR/"$'d\n' ]
+    [ -L "$TARGET_DIR/"$'d\n/a' ]
+    [ -L "$TARGET_DIR/"$'d\n/b' ]
+}
+
+@test "integration: source, target and package names can hold a newline" {
+    local src="$TEST_DIR/"$'src\n' dst="$TEST_DIR/"$'dst\n'
+    mkdir -p "$src/"$'pkg\n/.con\nfig\n/app' "$dst"
+    touch "$src/"$'pkg\n/.con\nfig\n/app/f'
+
+    # The package comes from the discovery, and the XDG directory is a barrier.
+    XDG_CONFIG_HOME="$dst/"$'.con\nfig\n' run "$STOW_SH" -G -d "$src" -t "$dst"
+    [ "$status" -eq 0 ]
+    [ ! -L "$dst/"$'.con\nfig\n' ]
+    [ -L "$dst/"$'.con\nfig\n/app' ]
+    [ -f "$dst/"$'.con\nfig\n/app/f' ]
+
+    cd "$src"
+    run "$STOW_SH" -G --no-xdg -t "$dst" -D $'pkg\n'
+    [ "$status" -eq 0 ]
+    [ -z "$(ls -A "$dst")" ]
 }

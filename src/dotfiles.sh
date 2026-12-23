@@ -36,12 +36,10 @@ stow_sh::__dotfiles_translate_var() {
     # Fast path: nothing to translate
     [[ "$_stow_sh_dtrans" == *dot-* ]] || return 0
 
-    local -a segs
-    local IFS='/'
-    read -r -a segs <<< "$_stow_sh_dtrans"
-
-    local out="" seg
-    for seg in "${segs[@]}"; do
+    local rest="$_stow_sh_dtrans/" out="" seg
+    while [[ -n "$rest" ]]; do
+        seg="${rest%%/*}"
+        rest="${rest#*/}"
         [[ "$seg" == dot-* ]] && seg=".${seg#dot-}"
         out+="$seg/"
     done
@@ -57,27 +55,31 @@ stow_sh::dotfiles_translate() {
     printf '%s' "$_stow_sh_dtrans"
 }
 
-# Translate a link-relative path back to its package name (. → dot-).
+# Var-returning core for dotfiles_untranslate: sets _stow_sh_duntrans.
 #
-# Usage: stow_sh::dotfiles_untranslate ".config/nvim"
-# Output: "dot-config/nvim"
-stow_sh::dotfiles_untranslate() {
-    local path="$1"
-    stow_sh::is_dotfiles || {
-        printf '%s' "$path"
-        return 0
-    }
+# Usage: stow_sh::__dotfiles_untranslate_var ".config/nvim"
+#        echo "$_stow_sh_duntrans"
+stow_sh::__dotfiles_untranslate_var() {
+    _stow_sh_duntrans="$1"
+    stow_sh::is_dotfiles || return 0
 
-    local -a segs
-    local IFS='/'
-    read -r -a segs <<< "$path"
-
-    local out="" seg
-    for seg in "${segs[@]}"; do
+    local rest="$1/" out="" seg
+    while [[ -n "$rest" ]]; do
+        seg="${rest%%/*}"
+        rest="${rest#*/}"
         if [[ "$seg" == .* && "$seg" != "." && "$seg" != ".." ]]; then
             seg="dot-${seg#.}"
         fi
         out+="$seg/"
     done
-    printf '%s' "${out%/}"
+    _stow_sh_duntrans="${out%/}"
+}
+
+# Translate a link-relative path back to its package name (. → dot-).
+#
+# Usage: stow_sh::dotfiles_untranslate ".config/nvim"
+# Output: "dot-config/nvim"
+stow_sh::dotfiles_untranslate() {
+    stow_sh::__dotfiles_untranslate_var "$1"
+    printf '%s' "$_stow_sh_duntrans"
 }

@@ -100,7 +100,7 @@ src/
   main.sh            Orchestrator — scan → filter → fold → stow/unstow
   args.sh            CLI argument parsing, path setup, getters
   log.sh             Logging (color, debug levels, stderr, user reports)
-  path.sh            Fork-free path and directory helpers
+  path.sh            Path and directory helpers
   filter.sh          Path filtering (stowignore / git / regex / glob)
   scan.sh            Package directory scanner (find -type f)
   fold.sh            Directory folding + target resolution

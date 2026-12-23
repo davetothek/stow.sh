@@ -129,12 +129,14 @@ main() {
     # Compute XDG fold barriers relative to the target directory.
     if stow_sh::is_xdg_mode; then
         local -a xdg_barriers
-        mapfile -t xdg_barriers < <(stow_sh::compute_xdg_barriers "$target_dir")
+        mapfile -d '' -t xdg_barriers < <(stow_sh::compute_xdg_barriers "$target_dir")
         local b
         for b in "${xdg_barriers[@]}"; do
             # Barriers are target-relative (e.g. ".config"); map them onto the
             # package directory that holds them ("dot-config") under --dotfiles.
-            [[ -n "$b" ]] && _stow_sh_barrier_flags+=("--barrier=$(stow_sh::dotfiles_untranslate "$b")")
+            stow_sh::__dotfiles_untranslate_var "$b"
+            # shellcheck disable=SC2154  # set by __dotfiles_untranslate_var (dotfiles.sh)
+            _stow_sh_barrier_flags+=("--barrier=$_stow_sh_duntrans")
         done
         if [[ ${#_stow_sh_barrier_flags[@]} -gt 0 ]]; then
             stow_sh::log debug 1 "XDG fold barriers: ${xdg_barriers[*]}"

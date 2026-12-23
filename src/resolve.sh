@@ -19,13 +19,15 @@
 # fills the list from the XDG directories.
 declare -ga _stow_sh_barrier_flags=()
 
-# Results by "candidates:<pkg_dir>" and "targets:<pkg_dir>", one path per line.
+# Results by "candidates:<pkg_dir>" and "targets:<pkg_dir>". Each value is the
+# name of a global array that holds the paths. __new_result makes the arrays.
 #
 # The conflict pre-flight and the apply pass resolve identical inputs.
 # Resolution reads only the package directory, which neither pass mutates
 # before it resolves the package. --adopt and an eviction change a package
 # later, and the caller then drops its results with __forget_package.
 declare -gA _stow_sh_resolve_cache=()
+declare -gi _stow_sh_resolve_count=0
 
 # Packages that failed to resolve. The first failure prints the error.
 declare -gA _stow_sh_resolve_failed=()
@@ -61,7 +63,7 @@ stow_sh::__link_rel() {
 #
 # Usage: stow_sh::resolve_candidates pkg_dir
 #   pkg_dir — canonical path to the package directory
-# Output: one candidate per line
+# Output: candidates, each terminated by NUL
 # Returns: 1 if the scan failed
 stow_sh::resolve_candidates() {
     local pkg_dir="$1"
@@ -73,15 +75,12 @@ stow_sh::resolve_candidates() {
     # Scan
     stow_sh::log debug 2 "Scanning package: '$pkg_dir'"
     local -a pkg_entries
-    local scan_output
-    if ! scan_output="$(stow_sh::scan_package "$pkg_dir")"; then
-        return 1
-    fi
-    if [[ -z "$scan_output" ]]; then
+    mapfile -d '' -t pkg_entries < <(stow_sh::scan_package "$pkg_dir")
+    wait "$!" || return 1
+    if [[ ${#pkg_entries[@]} -eq 0 ]]; then
         stow_sh::log debug 1 "No entries found in package '$pkg_dir'"
         return 0
     fi
-    mapfile -t pkg_entries <<< "$scan_output"
 
     local -a relative_entries=()
     local entry
@@ -93,11 +92,11 @@ stow_sh::resolve_candidates() {
     # Filter
     stow_sh::log debug 2 "Filtering candidates..."
     local -a filtered
-    mapfile -t filtered < <(printf "%s\n" "${relative_entries[@]}" | stow_sh::filter_candidates "$pkg_dir")
+    mapfile -d '' -t filtered < <(printf '%s\0' "${relative_entries[@]}" | stow_sh::filter_candidates "$pkg_dir")
     stow_sh::__log_candidates "Filtered" "${filtered[@]}"
 
     # A package without a surviving candidate is a valid result.
-    [[ ${#filtered[@]} -eq 0 ]] || printf "%s\n" "${filtered[@]}"
+    [[ ${#filtered[@]} -eq 0 ]] || printf '%s\0' "${filtered[@]}"
 }
 
 # Log a list of candidates at debug level 3.
@@ -113,26 +112,41 @@ stow_sh::__log_candidates() {
     done
 }
 
+# Declare a global array for one result, and record its name in the cache.
+#
+# Usage: stow_sh::__new_result cache_key
+# Sets: _stow_sh_result_name — the name of the array
+stow_sh::__new_result() {
+    _stow_sh_resolve_count+=1
+    _stow_sh_result_name="_stow_sh_result_$_stow_sh_resolve_count"
+    declare -ga "$_stow_sh_result_name"
+    _stow_sh_resolve_cache["$1"]="$_stow_sh_result_name"
+}
+
 # Read the candidates of a package into the named array, through the cache.
 #
-# The cache must live in the parent shell: resolve_candidates runs in $(...),
-# so any global written inside it would be lost with the subshell.
+# The cache must live in the parent shell: resolve_candidates runs in a process
+# substitution, so any global written inside it would be lost with the subshell.
 #
 # Usage: stow_sh::__candidates_into array_name pkg_dir
 # Returns: 1 if resolution failed
 stow_sh::__candidates_into() {
     local -n _candidates_out="$1"
-    local key="candidates:$2" out
+    local key="candidates:$2"
     if [[ -z "${_stow_sh_resolve_cache[$key]+set}" ]]; then
         [[ -z "${_stow_sh_resolve_failed[$2]+set}" ]] || return 1
-        if ! out="$(stow_sh::resolve_candidates "$2")"; then
+        local -a _resolved_list=()
+        mapfile -d '' -t _resolved_list < <(stow_sh::resolve_candidates "$2")
+        if ! wait "$!"; then
             _stow_sh_resolve_failed["$2"]=1
             return 1
         fi
-        _stow_sh_resolve_cache["$key"]="$out"
+        stow_sh::__new_result "$key"
+        local -n _candidates_new="$_stow_sh_result_name"
+        _candidates_new=("${_resolved_list[@]}")
     fi
-    _candidates_out=()
-    [[ -z "${_stow_sh_resolve_cache[$key]}" ]] || mapfile -t _candidates_out <<< "${_stow_sh_resolve_cache[$key]}"
+    local -n _candidates_cached="${_stow_sh_resolve_cache[$key]}"
+    _candidates_out=("${_candidates_cached[@]}")
 }
 
 # Check if the run links the files of a package.
@@ -221,14 +235,19 @@ stow_sh::__targets_into() {
         if [[ ${#_resolve_list[@]} -gt 0 ]] && ! stow_sh::is_folding_disabled; then
             stow_sh::log debug 2 "Resolving fold targets..."
             stow_sh::__find_shared_dirs "$pkg_dir" "${_resolve_list[@]}"
-            _stow_sh_resolve_cache["$key"]="$(stow_sh::fold_targets "${_stow_sh_barrier_flags[@]}" \
-                "${_stow_sh_shared_dirs[@]/#/--barrier=}" "$pkg_dir" -- "${_resolve_list[@]}")"
+            local -a _folded_list=()
+            mapfile -d '' -t _folded_list < <(stow_sh::fold_targets "${_stow_sh_barrier_flags[@]}" \
+                "${_stow_sh_shared_dirs[@]/#/--barrier=}" "$pkg_dir" -- "${_resolve_list[@]}")
+            wait "$!" || return 1
+            stow_sh::__new_result "$key"
+            local -n _targets_new="$_stow_sh_result_name"
+            _targets_new=("${_folded_list[@]}")
         else
             _stow_sh_resolve_cache["$key"]="${_stow_sh_resolve_cache["candidates:$pkg_dir"]}"
         fi
     fi
-    _targets_out=()
-    [[ -z "${_stow_sh_resolve_cache[$key]}" ]] || mapfile -t _targets_out <<< "${_stow_sh_resolve_cache[$key]}"
+    local -n _targets_cached="${_stow_sh_resolve_cache[$key]}"
+    _targets_out=("${_targets_cached[@]}")
 }
 
 # Drop the cached results of a package whose directory the run changed. A later
@@ -237,6 +256,10 @@ stow_sh::__targets_into() {
 #
 # Usage: stow_sh::__forget_package pkg_dir
 stow_sh::__forget_package() {
+    local key
+    for key in "candidates:$1" "targets:$1"; do
+        [[ -z "${_stow_sh_resolve_cache[$key]+set}" ]] || unset "${_stow_sh_resolve_cache[$key]}"
+    done
     # The single quotes keep unset from evaluating command substitutions in
     # the directory name.
     unset '_stow_sh_resolve_cache[candidates:$1]' '_stow_sh_resolve_cache[targets:$1]'

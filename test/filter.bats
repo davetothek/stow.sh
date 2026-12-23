@@ -93,6 +93,8 @@ teardown() {
   fi
 }
 
+load helpers
+
 setup() {
   cd "$TEST_REPO"
   source "$BATS_TEST_DIRNAME/../src/log.sh"
@@ -102,7 +104,7 @@ setup() {
 # Run one path through the filter pipeline with git filtering on.
 git_filter() {
   _stow_sh_git_mode=true
-  run stow_sh::filter_candidates <<< "$1"
+  run filter_lines <<< "$1"
 }
 
 @test "stow_sh::match_glob_ignore returns true" {
@@ -157,7 +159,7 @@ git_filter() {
 
   _stow_sh_git_mode=true
   input=$'é.log\na "b".log\nkeep é.log\nä "c".conf'
-  run stow_sh::filter_candidates "$repo" <<< "$input"
+  run filter_lines "$repo" <<< "$input"
   rm -rf "$repo"
   [ "$status" -eq 0 ]
   [ "$output" = $'keep é.log\nä "c".conf' ]
@@ -168,21 +170,21 @@ git_filter() {
   _stow_sh_git_mode=true
   GIT_CEILING_DIRECTORIES="$(dirname "$BATS_TEST_TMPDIR")"
   export GIT_CEILING_DIRECTORIES
-  run stow_sh::filter_candidates "$BATS_TEST_TMPDIR" <<< ".env"
+  run filter_lines "$BATS_TEST_TMPDIR" <<< ".env"
   [ "$status" -eq 0 ]
   [ "$output" = ".env" ]
 }
 
 @test "stow_sh::filter_candidates passes through unfiltered paths" {
   input=$'foo.txt\nbar.sh'
-  run bash -c "source '$BATS_TEST_DIRNAME/../src/log.sh'; source '$BATS_TEST_DIRNAME/../src/filter.sh'; declare -a _stow_sh_ignore=(); declare -a _stow_sh_ignore_glob=(); _stow_sh_git_mode=false; stow_sh::filter_candidates <<< \"$input\""
+  run bash -c "source '$BATS_TEST_DIRNAME/../src/log.sh'; source '$BATS_TEST_DIRNAME/../src/filter.sh'; declare -a _stow_sh_ignore=(); declare -a _stow_sh_ignore_glob=(); _stow_sh_git_mode=false; source '$BATS_TEST_DIRNAME/helpers.bash'; filter_lines <<< \"$input\""
   [ "$status" -eq 0 ]
   [ "$output" = $'foo.txt\nbar.sh' ]
 }
 
 @test "stow_sh::filter_candidates respects .gitignore" {
   input=$'.local/bin/1password.sh\nlogs/debug.log\nlogs/archive/debug.log\ndata/file.txt\n.config/kitty/themes/kanagawa_dragon.conf\n.zshrc\n.config/systemd/user/gammastep@.service'
-  run bash -c "source '$BATS_TEST_DIRNAME/../src/log.sh'; source '$BATS_TEST_DIRNAME/../src/filter.sh'; declare -a _stow_sh_ignore=(); declare -a _stow_sh_ignore_glob=(); _stow_sh_git_mode=true; stow_sh::filter_candidates <<< \"$input\""
+  run bash -c "source '$BATS_TEST_DIRNAME/../src/log.sh'; source '$BATS_TEST_DIRNAME/../src/filter.sh'; declare -a _stow_sh_ignore=(); declare -a _stow_sh_ignore_glob=(); _stow_sh_git_mode=true; source '$BATS_TEST_DIRNAME/helpers.bash'; filter_lines <<< \"$input\""
   [ "$status" -eq 0 ]
   result="$output"
   [[ "$result" != *"logs/debug.log"* ]]
@@ -204,7 +206,7 @@ git_filter() {
   # The cwd is a different repository. The paths are relative to the
   # package dir, so git must evaluate them there.
   input=$'app/ignored.dat\napp/kept.conf'
-  run bash -c "source '$BATS_TEST_DIRNAME/../src/log.sh'; source '$BATS_TEST_DIRNAME/../src/filter.sh'; declare -a _stow_sh_ignore=(); declare -a _stow_sh_ignore_glob=(); _stow_sh_git_mode=true; stow_sh::filter_candidates '$repo/src' <<< \"$input\""
+  run bash -c "source '$BATS_TEST_DIRNAME/../src/log.sh'; source '$BATS_TEST_DIRNAME/../src/filter.sh'; declare -a _stow_sh_ignore=(); declare -a _stow_sh_ignore_glob=(); _stow_sh_git_mode=true; source '$BATS_TEST_DIRNAME/helpers.bash'; filter_lines '$repo/src' <<< \"$input\""
   rm -rf "$repo"
   [ "$status" -eq 0 ]
   [[ "$output" != *"ignored.dat"* ]]
@@ -213,14 +215,14 @@ git_filter() {
 
 @test "stow_sh::filter_candidates handles glob ignore" {
   input=$'foo.tmp\nbar.txt'
-  run bash -c "source '$BATS_TEST_DIRNAME/../src/log.sh'; source '$BATS_TEST_DIRNAME/../src/filter.sh'; declare -a _stow_sh_ignore=(); declare -a _stow_sh_ignore_glob=(\"*.tmp\"); _stow_sh_git_mode=false; stow_sh::filter_candidates <<< \"$input\""
+  run bash -c "source '$BATS_TEST_DIRNAME/../src/log.sh'; source '$BATS_TEST_DIRNAME/../src/filter.sh'; declare -a _stow_sh_ignore=(); declare -a _stow_sh_ignore_glob=(\"*.tmp\"); _stow_sh_git_mode=false; source '$BATS_TEST_DIRNAME/helpers.bash'; filter_lines <<< \"$input\""
   [ "$status" -eq 0 ]
   [ "$output" = "bar.txt" ]
 }
 
 @test "stow_sh::filter_candidates handles regex ignore" {
   input=$'build/output.o\nsrc/build/output.o'
-  run bash -c "source '$BATS_TEST_DIRNAME/../src/log.sh'; source '$BATS_TEST_DIRNAME/../src/filter.sh'; declare -a _stow_sh_ignore=(\"^build/.*\"); declare -a _stow_sh_ignore_glob=(); _stow_sh_git_mode=false; stow_sh::filter_candidates <<< \"$input\""
+  run bash -c "source '$BATS_TEST_DIRNAME/../src/log.sh'; source '$BATS_TEST_DIRNAME/../src/filter.sh'; declare -a _stow_sh_ignore=(\"^build/.*\"); declare -a _stow_sh_ignore_glob=(); _stow_sh_git_mode=false; source '$BATS_TEST_DIRNAME/helpers.bash'; filter_lines <<< \"$input\""
   [ "$status" -eq 0 ]
   [ "$output" = "src/build/output.o" ]
 }
@@ -276,7 +278,7 @@ git_filter() {
 
 @test "stow_sh::filter_candidates excludes .gitignore in git mode" {
   input=$'.gitignore\n.zshrc'
-  run bash -c "source '$BATS_TEST_DIRNAME/../src/log.sh'; source '$BATS_TEST_DIRNAME/../src/filter.sh'; declare -a _stow_sh_ignore=(); declare -a _stow_sh_ignore_glob=(); _stow_sh_git_mode=true; stow_sh::filter_candidates <<< \"$input\""
+  run bash -c "source '$BATS_TEST_DIRNAME/../src/log.sh'; source '$BATS_TEST_DIRNAME/../src/filter.sh'; declare -a _stow_sh_ignore=(); declare -a _stow_sh_ignore_glob=(); _stow_sh_git_mode=true; source '$BATS_TEST_DIRNAME/helpers.bash'; filter_lines <<< \"$input\""
   [ "$status" -eq 0 ]
   [[ "$output" != *".gitignore"* ]]
   [[ "$output" == *".zshrc"* ]]
@@ -286,7 +288,7 @@ git_filter() {
   # Without -g stow.sh is not reading .gitignore as configuration, so it is
   # just an ordinary file.
   input=$'.gitignore\n.zshrc'
-  run bash -c "source '$BATS_TEST_DIRNAME/../src/log.sh'; source '$BATS_TEST_DIRNAME/../src/filter.sh'; declare -a _stow_sh_ignore=(); declare -a _stow_sh_ignore_glob=(); _stow_sh_git_mode=false; stow_sh::filter_candidates <<< \"$input\""
+  run bash -c "source '$BATS_TEST_DIRNAME/../src/log.sh'; source '$BATS_TEST_DIRNAME/../src/filter.sh'; declare -a _stow_sh_ignore=(); declare -a _stow_sh_ignore_glob=(); _stow_sh_git_mode=false; source '$BATS_TEST_DIRNAME/helpers.bash'; filter_lines <<< \"$input\""
   [ "$status" -eq 0 ]
   [[ "$output" == *".gitignore"* ]]
   [[ "$output" == *".zshrc"* ]]
@@ -417,7 +419,7 @@ EOF
 
   local input=$'.bashrc\nsecrets.baseline\n.pre-commit-config.yaml\n.config/nvim/init.lua'
   local -a result
-  mapfile -t result < <(stow_sh::filter_candidates <<< "$input")
+  mapfile -t result < <(filter_lines <<< "$input")
 
   [ "${#result[@]}" -eq 2 ]
   [ "${result[0]}" = ".bashrc" ]
@@ -492,7 +494,7 @@ EOF
 
   local input=$'AGENTS.md\n.pi/agent/AGENTS.md\n.bashrc'
   local -a result
-  mapfile -t result < <(stow_sh::filter_candidates <<< "$input")
+  mapfile -t result < <(filter_lines <<< "$input")
 
   [ "${#result[@]}" -eq 2 ]
   [ "${result[0]}" = ".pi/agent/AGENTS.md" ]
@@ -566,7 +568,7 @@ EOF
 
   local input=$'src/main.sh\nsrc/test/unit.sh\nsrc/test/integration.sh\nother/test/foo.sh\n.bashrc'
   local -a result
-  mapfile -t result < <(stow_sh::filter_candidates <<< "$input")
+  mapfile -t result < <(filter_lines <<< "$input")
 
   [ "${#result[@]}" -eq 3 ]
   [ "${result[0]}" = "src/main.sh" ]
@@ -608,7 +610,7 @@ EOF
 
   local input=$'.bashrc\n.github/CODEOWNERS\n.github/workflows/ci.yml\nbootstrap/install.sh\n.config/nvim/init.lua'
   local -a result
-  mapfile -t result < <(stow_sh::filter_candidates <<< "$input")
+  mapfile -t result < <(filter_lines <<< "$input")
 
   [ "${#result[@]}" -eq 2 ]
   [ "${result[0]}" = ".bashrc" ]
@@ -650,7 +652,7 @@ EOF
   _stow_sh_git_mode=false
   stow_sh::log() { echo "$3" >&2; }
 
-  run stow_sh::filter_candidates <<< $'a.one\nb.two\nc.three'
+  run filter_lines <<< $'a.one\nb.two\nc.three'
   [ "$status" -eq 0 ]
   [[ "$output" == *"excluded by .stowignore"* ]]
   [[ "$output" == *"excluded by regex ignore"* ]]
@@ -659,7 +661,26 @@ EOF
 }
 
 @test "filter: a path that looks like an echo option survives" {
-    run stow_sh::filter_candidates <<< $'-n\n-e\n-E'
+    run filter_lines <<< $'-n\n-e\n-E'
     [ "$status" -eq 0 ]
     [ "$output" = $'-n\n-e\n-E' ]
+}
+
+@test "filter: each layer handles names with a newline" {
+  repo="$BATS_TEST_TMPDIR/repo"
+  mkdir -p "$repo"
+  git -C "$repo" init -q
+  echo '*.log' > "$repo/.gitignore"
+  _stow_sh_stowignore_glob=("*.one" "ign*d")
+  _stow_sh_ignore=("two$")
+  _stow_sh_ignore_glob=("*.three")
+  _stow_sh_git_mode=true
+
+  local -a result
+  mapfile -d '' -t result < <(printf '%s\0' $'a\n.one' $'ign\nd/x' $'b\ntwo' $'c\n.three' $'d\n.log' \
+    $'keep\n' $'a.one\nb' $'\nkeep/x' | stow_sh::filter_candidates "$repo")
+  [ "${#result[@]}" -eq 3 ]
+  [ "${result[0]}" = $'keep\n' ]
+  [ "${result[1]}" = $'a.one\nb' ]
+  [ "${result[2]}" = $'\nkeep/x' ]
 }

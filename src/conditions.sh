@@ -118,13 +118,13 @@ stow_sh::extract_conditions() {
 # Usage: stow_sh::__sanitize_path_var "foo##os.linux/bar##wm.sway"
 #        echo "$_stow_sh_sanitized"
 stow_sh::__sanitize_path_var() {
-    local path="$1"
+    local rest="${1%/}/"
     local sanitized=""
     local token
-    local -a parts
 
-    IFS='/' read -ra parts <<< "$path"
-    for token in "${parts[@]}"; do
+    while [[ -n "$rest" ]]; do
+        token="${rest%%/*}"
+        rest="${rest#*/}"
         sanitized+="${token%%##*}/"
     done
     _stow_sh_sanitized="${sanitized%/}"
@@ -156,21 +156,26 @@ stow_sh::__eval_condition_string() {
         return 0
     fi
 
-    local -a conditions
-    IFS=',' read -r -a conditions <<< "$condition_string"
-
-    local condition expected func cond_type cond_args
-    local -a cond
-    for condition in "${conditions[@]}"; do
+    local rest="${condition_string%,}," args
+    local condition expected func cond_type
+    local -a cond_args
+    while [[ -n "$rest" ]]; do
+        condition="${rest%%,*}"
+        rest="${rest#*,}"
         expected=0
         if [[ "$condition" == !* ]]; then
             condition="${condition:1}"
             expected=1
         fi
 
-        IFS='.' read -r -a cond <<< "$condition"
-        cond_type="${cond[0]}"
-        cond_args=("${cond[@]:1}")
+        args="${condition%.}."
+        cond_type="${args%%.*}"
+        args="${args#*.}"
+        cond_args=()
+        while [[ -n "$args" ]]; do
+            cond_args+=("${args%%.*}")
+            args="${args#*.}"
+        done
         func="stow_sh::condition::${cond_type}"
 
         if ! declare -f "$func" > /dev/null 2>&1; then
@@ -208,11 +213,10 @@ stow_sh::check_conditions() {
     fi
 
     # Check conditions on each path segment
-    local -a segments
-    IFS='/' read -r -a segments <<< "$candidate"
-
-    local segment
-    for segment in "${segments[@]}"; do
+    local rest="$candidate/" segment
+    while [[ -n "$rest" ]]; do
+        segment="${rest%%/*}"
+        rest="${rest#*/}"
         if [[ "$segment" == *"##"* ]]; then
             local cond_str="${segment##*##}"
             if ! stow_sh::__eval_condition_string "$cond_str" "$candidate"; then

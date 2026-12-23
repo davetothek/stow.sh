@@ -3,16 +3,28 @@
 
 # shellcheck shell=bash
 
-# path.sh — fork-free path and directory helpers
+# path.sh — path and directory helpers
 #
 # Pure-bash counterparts of dirname, realpath --relative-to, and ls -A for
-# the per-target hot loops, where a subprocess for each path is too slow.
+# the per-target hot loops, where a subprocess for each path is too slow. The
+# exception is __canonical_path, which runs readlink.
 #
 # A helper that computes a value sets a _stow_sh_* variable, because a
 # command substitution would fork. The next call overwrites the variable, so
 # a caller that needs the value later copies it.
 #
 # Depends on: nothing
+
+# Resolve all symlinks of a path: sets _stow_sh_canonical, or the empty string
+# if a parent directory does not exist.
+#
+# A command substitution would drop a newline at the end of the path.
+#
+# Usage: stow_sh::__canonical_path /path/to/file
+#        echo "$_stow_sh_canonical"
+stow_sh::__canonical_path() {
+    IFS= read -r -d '' _stow_sh_canonical < <(readlink -z -f -- "$1") || true
+}
 
 # Pure-bash dirname: sets _stow_sh_parent to the parent of $1.
 #

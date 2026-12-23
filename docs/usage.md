@@ -47,8 +47,6 @@ Output:
 - `-i` and `-I` take one pattern each. Use the option again for each more
   pattern: `-i a -i b`.
 - A regex that is not correct is an error.
-- A file name that contains a newline is an error. stow.sh does not stow that
-  package.
 
 ## Packages
 

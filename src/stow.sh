@@ -251,7 +251,8 @@ stow_sh::__readlink_cached() {
     if [[ -n "${_stow_sh_readlink_cache[$p]+x}" ]]; then
         _stow_sh_readlink="${_stow_sh_readlink_cache[$p]}"
     else
-        _stow_sh_readlink="$(readlink "$p")"
+        # A command substitution would drop a newline at the end of the content.
+        IFS= read -r -d '' _stow_sh_readlink < <(readlink -z -- "$p") || true
         _stow_sh_readlink_cache["$p"]="$_stow_sh_readlink"
     fi
 }
@@ -609,7 +610,9 @@ stow_sh::__sweep() {
         if [[ "$is_dir" == false ]]; then
             stow_sh::__unlink_swept_link "$entry" "$link_path" "$real_path" "$target_dir" || had_error=true
         elif [[ -L "$link_path" ]]; then
-            link_target="$(readlink -f "$link_path")"
+            stow_sh::__canonical_path "$link_path"
+            # shellcheck disable=SC2154  # set by __canonical_path (path.sh)
+            link_target="$_stow_sh_canonical"
             # After the operation, the target below holds only fresh content,
             # and a kept symlink hides nothing of stow's. No descent.
             if stow_sh::__is_within "$link_target" "$pkg_dir"; then
@@ -867,7 +870,8 @@ stow_sh::__split_fold() {
     local target_dir="$3"
 
     local source_dir other_pkg parent
-    source_dir="$(readlink -f "$fold_link")"
+    stow_sh::__canonical_path "$fold_link"
+    source_dir="$_stow_sh_canonical"
     stow_sh::__find_fold_package "$source_dir" "$fold_link" "$target_dir" || return 1
     other_pkg="$_stow_sh_fold_package"
     stow_sh::__parent_of "$fold_link"
@@ -887,7 +891,8 @@ stow_sh::__split_fold() {
     done
     stow_sh::__record_plan "$other_pkg" "$target_dir" "${split_targets[@]}"
 
-    if [[ "$(readlink -f "$parent")" != "$parent" ]]; then
+    stow_sh::__canonical_path "$parent"
+    if [[ "$_stow_sh_canonical" != "$parent" ]]; then
         # A restow runs first, and opens the directory of its own package.
         can_split=false
         remedy="restow that package in the same run (-R) to share the directory"
@@ -1297,7 +1302,8 @@ stow_sh::__check_ancestors() {
             return 1
         fi
         if [[ -L "$dir" ]]; then
-            ancestor_target="$(readlink -f "$dir")"
+            stow_sh::__canonical_path "$dir"
+            ancestor_target="$_stow_sh_canonical"
             if stow_sh::__is_within "$ancestor_target" "$pkg_dir"; then
                 if [[ -n "${_stow_sh_planned_links[$dir]+set}" ]]; then
                     stow_sh::__log_already_stowed "'$link_path' (via directory symlink at '$dir')"
@@ -1365,8 +1371,10 @@ stow_sh::__clear_symlink() {
     # Slow path: canonical comparison catches equivalent links written
     # differently (e.g. absolute, or via a different relative route).
     local existing
-    existing="$(readlink -f "$link_path")"
-    if [[ "$existing" == "$(readlink -f "$source_path")" ]]; then
+    stow_sh::__canonical_path "$link_path"
+    existing="$_stow_sh_canonical"
+    stow_sh::__canonical_path "$source_path"
+    if [[ "$existing" == "$_stow_sh_canonical" ]]; then
         stow_sh::__log_already_stowed "'$link_path'"
         return 2
     fi
@@ -1418,11 +1426,12 @@ stow_sh::__check_force() {
     local link_path="$1"
     local target_dir="$2"
 
-    local canonical_target canonical_link_dir
-    canonical_target="$(readlink -f "$target_dir")"
+    local canonical_target
+    stow_sh::__canonical_path "$target_dir"
+    canonical_target="$_stow_sh_canonical"
     stow_sh::__parent_of "$link_path"
-    canonical_link_dir="$(readlink -f "$_stow_sh_parent")"
-    if ! stow_sh::__is_within "$canonical_link_dir" "$canonical_target"; then
+    stow_sh::__canonical_path "$_stow_sh_parent"
+    if ! stow_sh::__is_within "$_stow_sh_canonical" "$canonical_target"; then
         stow_sh::log error "Refusing to force-remove '$link_path': resolves outside target '$target_dir'"
         return 1
     fi
@@ -1667,7 +1676,8 @@ stow_sh::__remove_covering_fold() {
             return 0
         fi
         if [[ -L "$dir" ]]; then
-            ancestor_target="$(readlink -f "$dir")"
+            stow_sh::__canonical_path "$dir"
+            ancestor_target="$_stow_sh_canonical"
             # The ancestor covers this file if it is a fold point of the
             # package: it leads to the directory of the package that maps to
             # its own link path, in any variant. A link of the user to another
@@ -1745,10 +1755,11 @@ stow_sh::__remove_link() {
     if [[ "$_stow_sh_readlink" != "$_stow_sh_rel" ]]; then
         # Slow path: canonical comparison catches equivalent links written
         # differently (e.g. absolute, or through symlinked parents).
-        local actual_target canonical_source
-        actual_target="$(readlink -f "$link_path")"
-        canonical_source="$(readlink -f "$expected_source")"
-        if [[ "$actual_target" != "$canonical_source" ]] \
+        local actual_target
+        stow_sh::__canonical_path "$link_path"
+        actual_target="$_stow_sh_canonical"
+        stow_sh::__canonical_path "$expected_source"
+        if [[ "$actual_target" != "$_stow_sh_canonical" ]] \
             && ! stow_sh::__is_own_link "$actual_target" "$link_path" "$pkg_dir" "$target_dir"; then
             stow_sh::__skip_unowned "$link_path" "$pkg_dir"
             return

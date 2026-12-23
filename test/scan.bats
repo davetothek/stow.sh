@@ -2,6 +2,8 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2025 David Kristiansen
 
+load helpers
+
 setup() {
     source "$BATS_TEST_DIRNAME/../src/log.sh"
     source "$BATS_TEST_DIRNAME/../src/scan.sh"
@@ -20,7 +22,7 @@ teardown() {
 }
 
 @test "scan_package returns all files recursively" {
-    run stow_sh::scan_package "$TEST_PKG"
+    run as_lines stow_sh::scan_package "$TEST_PKG"
     [ "$status" -eq 0 ]
     # Should find: file1.txt, file2.txt, sub/file3.txt, sub/deep/file4.txt
     [[ "$output" == *"file1.txt"* ]]
@@ -30,7 +32,7 @@ teardown() {
 }
 
 @test "scan_package returns only files, not directories" {
-    run stow_sh::scan_package "$TEST_PKG"
+    run as_lines stow_sh::scan_package "$TEST_PKG"
     [ "$status" -eq 0 ]
     # Directories themselves should NOT appear in output
     while IFS= read -r line; do
@@ -39,7 +41,7 @@ teardown() {
 }
 
 @test "scan_package returns full paths" {
-    run stow_sh::scan_package "$TEST_PKG"
+    run as_lines stow_sh::scan_package "$TEST_PKG"
     [ "$status" -eq 0 ]
     # Every line should start with the package dir path
     while IFS= read -r line; do
@@ -48,13 +50,13 @@ teardown() {
 }
 
 @test "scan_package fails on non-existent directory" {
-    run stow_sh::scan_package "/nonexistent/path"
+    run as_lines stow_sh::scan_package "/nonexistent/path"
     [ "$status" -eq 1 ]
 }
 
 @test "scan_package handles empty directory" {
     local empty_dir="$(mktemp -d)"
-    run stow_sh::scan_package "$empty_dir"
+    run as_lines stow_sh::scan_package "$empty_dir"
     [ "$status" -eq 0 ]
     [ "$output" = "" ]
     rm -rf "$empty_dir"
@@ -65,7 +67,7 @@ teardown() {
     mkdir -p "$TEST_PKG/.config/app"
     touch "$TEST_PKG/.config/app/config.toml"
 
-    run stow_sh::scan_package "$TEST_PKG"
+    run as_lines stow_sh::scan_package "$TEST_PKG"
     [ "$status" -eq 0 ]
     [[ "$output" == *".hidden"* ]]
     [[ "$output" == *".config/app/config.toml"* ]]
@@ -76,7 +78,7 @@ teardown() {
     mkdir -p "$TEST_PKG/dir##shell.bash"
     touch "$TEST_PKG/dir##shell.bash/inner"
 
-    run stow_sh::scan_package "$TEST_PKG"
+    run as_lines stow_sh::scan_package "$TEST_PKG"
     [ "$status" -eq 0 ]
     [[ "$output" == *"file##os.linux"* ]]
     [[ "$output" == *"dir##shell.bash"* ]]
@@ -88,20 +90,21 @@ teardown() {
     mkdir -p "$TEST_PKG/dir with spaces"
     touch "$TEST_PKG/dir with spaces/inner file.txt"
 
-    run stow_sh::scan_package "$TEST_PKG"
+    run as_lines stow_sh::scan_package "$TEST_PKG"
     [ "$status" -eq 0 ]
     [[ "$output" == *"file with spaces.txt"* ]]
     [[ "$output" == *"dir with spaces/inner file.txt"* ]]
 }
 
-@test "scan_package fails on a file name with a newline and names it" {
+@test "scan_package returns file names with a newline" {
     local name
-    for name in $'two\nlines' $'trailing\n' $'dir\nname/file'; do
-        mkdir -p "$(dirname "$TEST_PKG/bad/$name")"
-        touch "$TEST_PKG/bad/$name"
-        run stow_sh::scan_package "$TEST_PKG"
-        [ "$status" -eq 1 ]
-        [[ "$output" == *"newline are not supported"*'\n'* ]]
-        rm -rf "$TEST_PKG/bad"
+    local -a files
+    for name in $'two\nlines' $'trailing\n' $'\nleading' $'dir\nname/file'; do
+        mkdir -p "$(dirname "$TEST_PKG/odd/$name")"
+        touch "$TEST_PKG/odd/$name"
+        mapfile -d '' -t files < <(stow_sh::scan_package "$TEST_PKG/odd")
+        [ "${#files[@]}" -eq 1 ]
+        [ "${files[0]}" = "$TEST_PKG/odd/$name" ]
+        rm -rf "$TEST_PKG/odd"
     done
 }

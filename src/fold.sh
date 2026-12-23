@@ -133,7 +133,8 @@ stow_sh::__dir_complete() {
 # fold point (bash glob), comparing disk contents against candidates.
 #
 # Usage: stow_sh::fold_targets [--barrier=PATH ...] pkg_root -- candidate1 candidate2 ...
-# Output: one resolved target per line (fold points + individual files), sorted
+# Output: resolved targets (fold points + individual files), each terminated by
+#         NUL, sorted
 stow_sh::fold_targets() {
     # Parse --barrier flags
     local -A barrier_dirs
@@ -197,35 +198,22 @@ stow_sh::fold_targets() {
     local -A tainted_dirs
     for candidate in "${candidates[@]}"; do
         if [[ "$candidate" == *"##"* ]] || { [[ "$_dotfiles_fold" == true ]] && [[ "$candidate" == *dot-* ]]; }; then
-            # Find the deepest fold-opaque segment (right-to-left).
-            local -a segs
-            IFS='/' read -r -a segs <<< "$candidate"
-            local deepest_idx=-1
-            local i
-            for ((i = ${#segs[@]} - 1; i >= 0; i--)); do
-                if [[ "${segs[i]}" == *"##"* ]] || { [[ "$_dotfiles_fold" == true ]] && [[ "${segs[i]}" == dot-* ]]; }; then
-                    deepest_idx=$i
+            # Find the deepest fold-opaque segment: cut the path from the right
+            # until it ends with one.
+            local opaque_path="$candidate" seg
+            while :; do
+                seg="${opaque_path##*/}"
+                if [[ "$seg" == *"##"* ]] || { [[ "$_dotfiles_fold" == true ]] && [[ "$seg" == dot-* ]]; }; then
+                    stow_sh::log debug 3 "Fold-opaque segment in '$candidate' (deepest: '$seg') — tainting above '$opaque_path'"
+
+                    # Taint from the PARENT of the opaque segment upward.
+                    # The opaque segment itself is a valid fold candidate.
+                    stow_sh::__mark_ancestors "$opaque_path" tainted_dirs
                     break
                 fi
+                [[ "$opaque_path" == */* ]] || break
+                opaque_path="${opaque_path%/*}"
             done
-
-            if [[ $deepest_idx -ge 0 ]]; then
-                # Reconstruct path up to the deepest annotated segment
-                local annotated_path=""
-                for ((i = 0; i <= deepest_idx; i++)); do
-                    if [[ -n "$annotated_path" ]]; then
-                        annotated_path+="/${segs[i]}"
-                    else
-                        annotated_path="${segs[i]}"
-                    fi
-                done
-
-                stow_sh::log debug 3 "Fold-opaque segment in '$candidate' (deepest: '${segs[deepest_idx]}') — tainting above '$annotated_path'"
-
-                # Taint from the PARENT of the opaque segment upward.
-                # The opaque segment itself is a valid fold candidate.
-                stow_sh::__mark_ancestors "$annotated_path" tainted_dirs
-            fi
         fi
     done
 
@@ -243,15 +231,13 @@ stow_sh::fold_targets() {
     #   - It is not tainted by annotations
     #   - It is not a barrier
     #   - All entries on disk under it are accounted for (completeness check)
-    local -a sorted_dirs
+    local -a sorted_dirs=()
     local d
     # Sort by number of slashes (depth), deepest first
-    while IFS= read -r d; do
-        sorted_dirs+=("$d")
-    done < <(for d in "${!ancestor_dirs[@]}"; do
+    mapfile -d '' -t sorted_dirs < <(for d in "${!ancestor_dirs[@]}"; do
         local slashes="${d//[^\/]/}"
-        printf '%d\t%s\n' "${#slashes}" "$d"
-    done | sort -t$'\t' -k1,1rn | cut -f2)
+        printf '%d\t%s\0' "${#slashes}" "$d"
+    done | sort -z -t$'\t' -k1,1rn | cut -z -f2-)
 
     local -A foldable_dirs
     local -A covered_dirs # dirs whose entire subtree is accounted for
@@ -302,10 +288,10 @@ stow_sh::fold_targets() {
         fi
     done
 
-    # Output sorted results. printf writes one empty line for an empty array,
-    # and a caller reads that line as a target with an empty name.
+    # Output sorted results. printf writes one empty record for an empty array,
+    # and a caller reads that record as a target with an empty name.
     if [[ ${#results[@]} -eq 0 ]]; then
         return 0
     fi
-    printf "%s\n" "${results[@]}" | sort
+    printf '%s\0' "${results[@]}" | sort -z
 }

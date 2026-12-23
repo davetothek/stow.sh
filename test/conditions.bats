@@ -443,3 +443,15 @@ fake_os() {
     run stow_sh::condition::desktop
     [ "$status" -eq 0 ]
 }
+
+@test "annotations: a newline in a name stays in the name and in the condition" {
+    stow_sh::__sanitize_path_var $'a\nb##os.linux/c\n'
+    [ "$_stow_sh_sanitized" = $'a\nb/c\n' ]
+    stow_sh::__sanitize_path_var $'a##os.linux\n/c'
+    [ "$_stow_sh_sanitized" = "a/c" ]
+
+    stow_sh::condition::is() { [[ "$1" == $'x\ny' ]]; }
+    stow_sh::check_conditions $'d\n1/f##is.x\ny'
+    ! stow_sh::check_conditions $'d\n1/f##is.x\nz'
+    ! stow_sh::check_conditions $'d\n1##no/f'
+}
