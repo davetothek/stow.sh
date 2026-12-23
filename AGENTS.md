@@ -491,9 +491,8 @@ Two packages can link into one directory. No package may fold it then.
 the stowed and restowed packages need to its package, or to `*` for several. A
 file whose conditions fail needs no directory. The key is the real path of the
 directory, so `~/.config/d` and `~/cfg/d` are one directory if `~/.config` leads to
-`~/cfg`. `__targets_into` passes each
-directory that another package needs to `fold_targets` as a barrier, so the order
-of the packages does not matter.
+`~/cfg`. `__targets_into` passes each directory that another package needs to
+`fold_targets` as a barrier, so the order of the packages does not matter.
 
 **From an earlier run**: a directory symlink into another package is a fold
 point of that package if it maps to its own link path (`__find_fold_package`).
@@ -502,7 +501,8 @@ directory between the source directory and the link target is a candidate, and t
 shortest one that maps wins. A directory below a package of the run is content of
 that package. A symlink of the user that maps exactly, such as
 `~/nvim → a/.config/nvim`, has the form of a link of the package `a/.config`, and
-counts as one. With `~/.config → ~/cfg`, a fold point has two link paths, and the
+counts as one: a split replaces it with a directory that serves the same files.
+With `~/.config → ~/cfg`, a fold point has two link paths, and the
 split uses the one that the package gives to it.
 
 `__check_ancestors` finds one above a link path, and `__clear_symlink` one at the
@@ -578,9 +578,9 @@ a command substitution forks.
 1. **A package below the first level that is itself a symlink out of the source
    directory** (`sub/a → /elsewhere/a`) is recognised only in a run that names it.
    A later `-S b` takes its fold point for a symlink of the user to a foreign
-   directory, and links through it. Name both packages in one run. A search for
-   such symlinks is no solution: a symlink that is package content looks the same,
-   and its directory can be one that the user links to.
+   directory, and can link through it, into the package. Name both packages in one
+   run. A search for such symlinks is no solution: a symlink that is package
+   content looks the same, and its directory can be one that the user links to.
 
 ## Development Guidelines
 
