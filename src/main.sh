@@ -47,6 +47,7 @@ stow_sh::__apply_package() {
     local -a unstow_resolved=() stow_resolved=()
 
     stow_sh::log debug 1 "${op^}ing package: $pkg"
+    _stow_sh_package_name="$pkg"
 
     # Unstow phase: skip folding (let __remove_link handle filesystem state)
     if [[ "$op" != stow ]]; then

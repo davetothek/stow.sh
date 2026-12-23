@@ -90,7 +90,7 @@ Every change is reported on stdout:
 |--------|---------|
 | `+` | created (link, unfold, evict, adopt, force) |
 | `-` | removed |
-| `~` | skipped (conditions not met) |
+| `~` | skipped (conditions not met, or a path `-D` leaves alone) |
 | `?` | would happen (dry-run) |
 
 Runs are **all-or-nothing**: conflicts are checked up front, and if any are
@@ -173,6 +173,10 @@ invalid `-i` regex. `-i` and `-I` take one pattern each.
 An action applies to the packages that follow it (`vim -D bash` stows `vim` and
 unstows `bash`); packages before any action are stowed. With no package at all,
 the last action (default stow) covers every package.
+
+`-D` removes only the package's own links, like GNU Stow. A path where the
+package holds no link (your file or directory, or a link that leads elsewhere)
+stays, and a `~ skip` line names it.
 
 ## Ignoring files
 
