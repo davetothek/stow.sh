@@ -551,6 +551,10 @@ a command substitution forks.
    of `a` at `~/.config/d` and `~/.config → /elsewhere`, `-S a b` shares the
    directory and `-S b a` aborts with zero changes. `-R a -S b` works in each
    order.
+5. **An unstow stops at a path that the package does not hold**: `-D a` is an
+   error when a file of `a` maps to a real file or directory at the target, also
+   when `a` has no link there. The run aborts with zero changes. GNU Stow skips
+   such a path.
 
 ## Development Guidelines
 
