@@ -475,8 +475,9 @@ These cases stay a conflict:
 
 - The run does not stow the other package, and the split would change what that
   package serves (`__is_split_neutral`): the folded directory holds an entry that
-  is not a target of it (a filtered file, or a symlink), or the conditions of a
-  target fail in this run. The error names the remedy: stow both packages in one
+  is not a target of it (a filtered file, or a symlink), the conditions of a
+  target fail in this run, or the annotations or the `--dotfiles` flag of this run
+  give an entry another name than the fold point serves. The error names the remedy: stow both packages in one
   run. The eviction rules then decide, in each order of the packages.
 - The fold point lies below a symlink of the user.
 - The source is a file. `--force` replaces the fold point then, as it replaces a

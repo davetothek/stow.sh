@@ -347,7 +347,8 @@ $ stow.sh -S extra
 A file that both packages ship is still a conflict. A run also never changes what
 a package it does not name serves at the target, so a folded directory stays, and
 is a conflict, if the split would hide something in it: an ignored file, a
-symlink, or a file whose `##` condition fails in this run. Name both packages in
+symlink, a file whose `##` condition fails in this run, or a file that gets
+another name in this run (`--dotfiles`, a new `##` annotation). Name both packages in
 one run then, and the rules for [stale fold points](#stale-fold-points) apply.
 
 ### Stale fold points

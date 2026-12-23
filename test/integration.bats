@@ -3201,3 +3201,30 @@ _fold_shared() {
     [ "$status" -eq 0 ]
     [ "$(cat "$TARGET_DIR/d/x" "$TARGET_DIR/d/y")" = $'x\ny' ]
 }
+
+@test "integration: a split does not rename the files of a package outside the run" {
+    local before
+    mkdir -p "$SOURCE_DIR/a/d/sub" "$SOURCE_DIR/b/d"
+    echo "x" > "$SOURCE_DIR/a/d/dot-x"
+    echo "s" > "$SOURCE_DIR/a/d/sub/s"
+    echo "y" > "$SOURCE_DIR/b/d/y"
+    "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -S a
+    before="$(_snapshot)"
+
+    run "$STOW_SH" -G --no-xdg --dotfiles -d "$SOURCE_DIR" -t "$TARGET_DIR" -S b
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"stow that package in the same run"* ]]
+    [ "$(_snapshot)" = "$before" ]
+
+    # An annotation strips a name too, also if its condition passes.
+    mv "$SOURCE_DIR/a/d/dot-x" "$SOURCE_DIR/a/d/x##extension"
+    before="$(_snapshot)"
+    run "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -S b
+    [ "$status" -eq 1 ]
+    [ "$(_snapshot)" = "$before" ]
+
+    # A run that names both packages applies its own rules to both.
+    run "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -S b a
+    [ "$status" -eq 0 ]
+    [ "$(cat "$TARGET_DIR/d/x" "$TARGET_DIR/d/sub/s" "$TARGET_DIR/d/y")" = $'x\ns\ny' ]
+}

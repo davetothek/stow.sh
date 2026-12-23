@@ -849,7 +849,7 @@ stow_sh::__split_fold() {
     if [[ "$(readlink -f "$parent")" != "$parent" ]]; then
         can_split=false
     elif ! stow_sh::__is_linked_by_run "$other_pkg" \
-        && ! stow_sh::__is_split_neutral "$source_dir" "${split_targets[@]}"; then
+        && ! stow_sh::__is_split_neutral "$source_dir" "$other_pkg" "${split_targets[@]}"; then
         can_split=false
         remedy="stow that package in the same run to share the directory"
     fi
@@ -868,19 +868,25 @@ stow_sh::__split_fold() {
 
 # Check if the split of a fold point keeps what the fold point serves. It does
 # not if the directory holds an entry that is no target (a filtered file, or a
-# symlink), or if the conditions of a target fail in this run.
+# symlink), if the conditions of a target fail in this run, or if a link gets
+# another name than the entry in the package. The fold point serves the names of
+# the package, and the links use the annotations and --dotfiles of this run.
 #
-# Usage: stow_sh::__is_split_neutral source_dir [target ...]
+# Usage: stow_sh::__is_split_neutral source_dir pkg_dir [target ...]
 #   source_dir — canonical path that the fold point points to
 #   target — targets of its package below source_dir, which the plan holds
 # Returns: 0 if the links of the targets serve the same files, 1 otherwise
 stow_sh::__is_split_neutral() {
+    local prefix="${1#"$2"/}"
     stow_sh::__has_unplanned "$1" && return 1
-    shift
+    shift 2
 
-    local target
+    local target name
     for target in "$@"; do
         stow_sh::check_conditions "$target" || return 1
+        name="${target#"$prefix"/}"
+        stow_sh::__link_rel "$name"
+        [[ "$_stow_sh_link_rel" == "$name" ]] || return 1
     done
     return 0
 }
