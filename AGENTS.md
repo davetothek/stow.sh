@@ -229,7 +229,9 @@ Stale fold points that cannot come apart, unstow mismatches, missing sources and
 file names with a newline are errors of the same pass.
 
 The unstow honours the claims too: `__remove_link` leaves a link that this run
-made for another package.
+made for another package. It also leaves a link of another package from an
+earlier run, at the link path or as a fold point above it (`__is_held_by_other`),
+so `-D a b` does not depend on the order.
 
 The operations run under `||`, where `set -e` has no effect. `rm`, `ln` and `mv`
 operations go through `__run_op`, which returns non-zero on failure and prints

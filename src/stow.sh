@@ -780,13 +780,13 @@ stow_sh::__drop_empty_unfolds() {
     return 0
 }
 
-# Find the package that a fold point belongs to. A directory symlink of the
-# user into a package maps to another link path, and is no fold point.
+# Find the package that a fold point or a file link belongs to. A symlink of the
+# user into a package maps to another link path, and is no link of the package.
 #
 # Usage: stow_sh::__find_fold_package source_dir fold_link target_dir
 #   source_dir — canonical path that the link points to
 # Sets: _stow_sh_fold_package
-# Returns: 0 if a package has this fold point, 1 otherwise
+# Returns: 0 if a package has this link, 1 otherwise
 stow_sh::__find_fold_package() {
     stow_sh::__is_in_source "$1" "$3" || return 1
 
@@ -1611,13 +1611,36 @@ stow_sh::__is_inactive() {
     return 0
 }
 
+# Check if a link of another package holds a link path: at the path, or as a fold
+# point above it. Such a link is not one to unstow, and no error. It forks, so the
+# callers use it only before an error.
+#
+# Usage: stow_sh::__is_held_by_other link_path pkg_dir target_dir
+# Returns: 0 if another package of the source directory holds the path, 1 otherwise
+stow_sh::__is_held_by_other() {
+    local path="$1" link_target
+    while [[ "$path" != "$3" && "$path" != "/" ]]; do
+        if [[ -L "$path" ]]; then
+            link_target="$(readlink -f "$path")"
+            if stow_sh::__find_fold_package "$link_target" "$path" "$3" && [[ "$_stow_sh_fold_package" != "$2" ]]; then
+                stow_sh::log debug 1 "Nothing to unstow at '$1' — '$path' belongs to package '$_stow_sh_fold_package'"
+                return 0
+            fi
+        fi
+        stow_sh::__parent_of "$path"
+        path="$_stow_sh_parent"
+    done
+    return 1
+}
+
 # Remove the fold point that covers a link path, if an ancestor directory is
 # one. The ancestor symlink covers each file below it, so the first file
 # removes it, and the later files find it in _stow_sh_handled_ancestors.
 #
 # Usage: stow_sh::__remove_covering_fold source_path link_path pkg_dir target_dir
-# Returns: 0 on success or if the conditions of source_path fail, 1 if no
-#          ancestor covers link_path or the removal fails
+# Returns: 0 on success, or if the conditions of source_path fail or another
+#          package holds link_path, 1 if no ancestor covers link_path or the
+#          removal fails
 stow_sh::__remove_covering_fold() {
     local source_path="$1"
     local link_path="$2"
@@ -1657,6 +1680,7 @@ stow_sh::__remove_covering_fold() {
     done
     stow_sh::__is_alias_claimed_by_other "$source_path" "$link_path" "$pkg_dir" "$target_dir" && return 0
     stow_sh::__is_inactive "$source_path" "$pkg_dir" && return 0
+    stow_sh::__is_held_by_other "$link_path" "$pkg_dir" "$target_dir" && return 0
     stow_sh::log error "Cannot unstow: '$link_path' is not a symlink"
     return 1
 }
@@ -1667,7 +1691,8 @@ stow_sh::__remove_covering_fold() {
 # After removal, cleans up empty parent directories up to (but not
 # including) target_dir. A real directory where the source is a directory too
 # is an auto-unfolded fold point: each child is removed on its own. A path of
-# the user where the conditions of the source fail stays, without an error.
+# the user where the conditions of the source fail stays, without an error. So
+# does a link of another package.
 #
 # Usage: stow_sh::__remove_link expected_source link_path pkg_dir target_dir
 # Returns: 0 on success, 1 if the link doesn't point where expected or a
@@ -1726,6 +1751,7 @@ stow_sh::__remove_link() {
             && ! stow_sh::__is_own_link "$actual_target" "$link_path" "$pkg_dir" "$target_dir"; then
             stow_sh::__is_alias_claimed_by_other "$expected_source" "$link_path" "$pkg_dir" "$target_dir" && return 0
             stow_sh::__is_inactive "$expected_source" "$pkg_dir" && return 0
+            stow_sh::__is_held_by_other "$link_path" "$pkg_dir" "$target_dir" && return 0
             stow_sh::log error "Cannot unstow: '$link_path' points to '$actual_target', not '$canonical_source'"
             return 1
         fi

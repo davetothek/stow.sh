@@ -3247,3 +3247,39 @@ _fold_shared() {
         [ "$(cat "$TARGET_DIR/.config/d/x" "$TARGET_DIR/.config/keep")" = $'x\nkeep' ]
     done
 }
+
+@test "integration: an unstow leaves the links of a package outside the run" {
+    local names before
+    # A link, a fold point, and a directory of which each package has a part.
+    mkdir -p "$SOURCE_DIR"/{a,b}/{d,e}
+    for names in a b; do
+        echo "$names" | tee "$SOURCE_DIR/$names/"{x,d/x,"e/$names",e/z} > /dev/null
+    done
+    mkdir "$TARGET_DIR/e"
+    echo "user" > "$TARGET_DIR/e/user"
+    "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -S b
+    [ -L "$TARGET_DIR/d" ]
+    before="$(_snapshot)"
+
+    run "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -D a
+    [ "$status" -eq 0 ]
+    [ "$(_snapshot)" = "$before" ]
+
+    for names in "a b" "b a"; do
+        # shellcheck disable=SC2086
+        run "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -D $names
+        [ "$status" -eq 0 ]
+        [ "$(find "$TARGET_DIR" -mindepth 1 -printf '%P\n' | sort)" = $'e\ne/user' ]
+        "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -S b
+    done
+
+    # A link that is not at its own path is a link of the user.
+    ln -sfn ../dotfiles/b "$TARGET_DIR/d"
+    run "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -D a
+    [ "$status" -eq 1 ]
+    ln -sfn ../dotfiles/b/d "$TARGET_DIR/d"
+    ln -sfn ../dotfiles/b/d/x "$TARGET_DIR/x"
+    run "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -D a
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"Cannot unstow: '$TARGET_DIR/x' points to"* ]]
+}
