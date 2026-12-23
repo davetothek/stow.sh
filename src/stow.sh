@@ -1658,9 +1658,6 @@ stow_sh::__remove_covering_fold() {
     local pkg_dir="$3"
     local target_dir="$4"
 
-    # Computed on the first symlink ancestor only: the common case (ancestor
-    # already handled) then costs zero forks.
-    local canonical_source=""
     local dir ancestor_target
     stow_sh::__parent_of "$link_path"
     dir="$_stow_sh_parent"
@@ -1671,12 +1668,11 @@ stow_sh::__remove_covering_fold() {
         fi
         if [[ -L "$dir" ]]; then
             ancestor_target="$(readlink -f "$dir")"
-            [[ -n "$canonical_source" ]] || canonical_source="$(readlink -f "$source_path")"
-            # The ancestor covers this file if its resolved target is a
-            # prefix of the file's source (both canonical), or if it is
-            # another variant of the same directory.
-            if [[ "$canonical_source" == "$ancestor_target"/* ]] \
-                || stow_sh::__is_own_link "$ancestor_target" "$dir" "$pkg_dir" "$target_dir"; then
+            # The ancestor covers this file if it is a fold point of the
+            # package: it leads to the directory of the package that maps to
+            # its own link path, in any variant. A link of the user to another
+            # path of the package is not a fold point and stays.
+            if stow_sh::__is_own_link "$ancestor_target" "$dir" "$pkg_dir" "$target_dir"; then
                 _stow_sh_handled_ancestors["$dir"]=1
                 # The sweep of a restow decided on this fold point: it keeps
                 # it, or a dry-run still sees one that comes apart.

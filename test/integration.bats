@@ -3619,3 +3619,19 @@ _fold_shared() {
     [[ "$output" == *"Conflict: '$TARGET_DIR/app/user' already exists"* ]]
     [ "$(_snapshot)" = "$before" ]
 }
+
+# A link of the user to the package root is no fold point of the package: it
+# maps to no link path of its own, so an unstow leaves it.
+@test "integration: unstow keeps a link of the user to the package root" {
+    mkdir -p "$SOURCE_DIR/a/d"
+    echo "f" > "$SOURCE_DIR/a/d/f"
+    # Through the link, the link path of d/f shows the file f of the package.
+    echo "top" > "$SOURCE_DIR/a/f"
+    ln -s "$SOURCE_DIR/a" "$TARGET_DIR/d"
+
+    run "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -D a
+    [ "$status" -eq 0 ]
+    [ -L "$TARGET_DIR/d" ]
+    [ "$(readlink "$TARGET_DIR/d")" = "$SOURCE_DIR/a" ]
+    [ -f "$SOURCE_DIR/a/d/f" ]
+}
