@@ -344,10 +344,11 @@ $ stow.sh -S extra
 + ~/.config/app/extra.conf -> ../../dotfiles/extra/.config/app/extra.conf
 ```
 
-A file that both packages ship is still a conflict. So is a folded directory
-that also serves something the other package does not stow (an ignored file, a
-symlink), since the split would hide it. Name both packages in one run then, and
-the rules for [stale fold points](#stale-fold-points) apply.
+A file that both packages ship is still a conflict. A run also never changes what
+a package it does not name serves at the target, so a folded directory stays, and
+is a conflict, if the split would hide something in it: an ignored file, a
+symlink, or a file whose `##` condition fails in this run. Name both packages in
+one run then, and the rules for [stale fold points](#stale-fold-points) apply.
 
 ### Stale fold points
 

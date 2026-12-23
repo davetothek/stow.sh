@@ -3091,7 +3091,7 @@ _fold_shared() {
     mv "$SOURCE_DIR/a/dot-app/rc" "$SOURCE_DIR/a/dot-app/dot-rc##extension.a"
     echo "no" > "$SOURCE_DIR/a/dot-app/x##no"
 
-    run "$STOW_SH" -G --no-xdg --dotfiles -d "$SOURCE_DIR" -t "$TARGET_DIR" -S b
+    run "$STOW_SH" -G --no-xdg --dotfiles -d "$SOURCE_DIR" -t "$TARGET_DIR" -S a b
     [ "$status" -eq 0 ]
     [ "$(readlink "$TARGET_DIR/.app/.rc")" = "../../dotfiles/a/dot-app/dot-rc##extension.a" ]
     [ "$(cat "$TARGET_DIR/.app/b")" = "b" ]
@@ -3178,4 +3178,26 @@ _fold_shared() {
     run "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -D b a
     [ "$status" -eq 0 ]
     [ -z "$(ls -A "$TARGET_DIR")" ]
+}
+
+@test "integration: a split does not drop a package whose condition fails in this run" {
+    local mode before
+    mkdir -p "$SOURCE_DIR/a/d##shell.zsh" "$SOURCE_DIR/b/d"
+    echo "x" > "$SOURCE_DIR/a/d##shell.zsh/x"
+    echo "y" > "$SOURCE_DIR/b/d/y"
+    SHELL=/bin/zsh "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -S a
+    [ -L "$TARGET_DIR/d" ]
+    before="$(_snapshot)"
+
+    for mode in "" --force --adopt; do
+        SHELL=/bin/bash run "$STOW_SH" -G --no-xdg $mode -d "$SOURCE_DIR" -t "$TARGET_DIR" -S b
+        [ "$status" -eq 1 ]
+        [[ "$output" == *"stow that package in the same run"* ]]
+        [ "$(_snapshot)" = "$before" ]
+    done
+
+    # The condition passes: the split serves the same files.
+    SHELL=/bin/zsh run "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -S b
+    [ "$status" -eq 0 ]
+    [ "$(cat "$TARGET_DIR/d/x" "$TARGET_DIR/d/y")" = $'x\ny' ]
 }

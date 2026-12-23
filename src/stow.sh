@@ -810,12 +810,12 @@ stow_sh::__find_fold_package() {
 # nothing that a package of the run needs as a directory, so one split is
 # enough for all levels below.
 #
-# The other package can have an entry in the directory that is not one of its
-# targets: a filtered file, or a symlink. The split would hide it. If the run
-# stows the other package too, the eviction rules of __unfold_stale decide.
-# Else the fold point stays, and that is a conflict, which --force and --adopt
-# do not resolve. A fold point below a symlink of the user stays too, because
-# the link path does not name its real place.
+# A run must not change what a package that it does not stow serves at the
+# target. If the split would do that (see __is_split_neutral), the fold point
+# stays, and that is a conflict, which --force and --adopt do not resolve. If
+# the run stows the other package too, the eviction rules of __unfold_stale
+# decide about its filtered files. A fold point below a symlink of the user stays
+# too, because the link path does not name its real place.
 #
 # Usage: stow_sh::__split_fold fold_link link_path target_dir
 #   link_path — the link that needs the directory: fold_link, or a path below it
@@ -838,7 +838,7 @@ stow_sh::__split_fold() {
     local _stow_sh_pkg_mutated=false _stow_sh_fold_kept=false
 
     local -a other_targets=() split_targets=()
-    local target can_split=true
+    local target can_split=true remedy=""
     stow_sh::__targets_into other_targets "$other_pkg" || return 1
     for target in "${other_targets[@]}"; do
         [[ "$other_pkg/$target" == "$source_dir"/* ]] && split_targets+=("$target")
@@ -848,15 +848,17 @@ stow_sh::__split_fold() {
 
     if [[ "$(readlink -f "$parent")" != "$parent" ]]; then
         can_split=false
-    elif stow_sh::__has_unplanned "$source_dir" && ! stow_sh::__is_linked_by_run "$other_pkg"; then
+    elif ! stow_sh::__is_linked_by_run "$other_pkg" \
+        && ! stow_sh::__is_split_neutral "$source_dir" "${split_targets[@]}"; then
         can_split=false
+        remedy="stow that package in the same run to share the directory"
     fi
     if [[ "$can_split" == true ]]; then
         stow_sh::__unfold_stale "$fold_link" "$source_dir" "$target_dir" "shared fold point" || return 1
         [[ "$_stow_sh_fold_kept" == true ]] && can_split=false
     fi
     if [[ "$can_split" == false ]]; then
-        stow_sh::__log_fold_conflict "$fold_link" "$source_dir" "$link_path"
+        stow_sh::__log_fold_conflict "$fold_link" "$source_dir" "$link_path" "$remedy"
         return 1
     fi
 
@@ -864,13 +866,33 @@ stow_sh::__split_fold() {
     stow_sh::__drop_empty_unfolds "$fold_link"
 }
 
+# Check if the split of a fold point keeps what the fold point serves. It does
+# not if the directory holds an entry that is no target (a filtered file, or a
+# symlink), or if the conditions of a target fail in this run.
+#
+# Usage: stow_sh::__is_split_neutral source_dir [target ...]
+#   source_dir — canonical path that the fold point points to
+#   target — targets of its package below source_dir, which the plan holds
+# Returns: 0 if the links of the targets serve the same files, 1 otherwise
+stow_sh::__is_split_neutral() {
+    stow_sh::__has_unplanned "$1" && return 1
+    shift
+
+    local target
+    for target in "$@"; do
+        stow_sh::check_conditions "$target" || return 1
+    done
+    return 0
+}
+
 # Report a fold point of another package that stands in the way of a link.
 #
-# Usage: stow_sh::__log_fold_conflict fold_link source_dir link_path
+# Usage: stow_sh::__log_fold_conflict fold_link source_dir link_path [remedy]
+#   remedy — what the user can do about it
 stow_sh::__log_fold_conflict() {
     local effect="so '$3' cannot be created below it"
     [[ "$1" == "$3" ]] && effect="and it cannot come apart"
-    stow_sh::log error "Conflict: '$1' is a fold point of another package (-> '$2'), $effect"
+    stow_sh::log error "Conflict: '$1' is a fold point of another package (-> '$2'), $effect${4:+ — $4}"
 }
 
 # Split the fold point that __create_link met, then create the link.
