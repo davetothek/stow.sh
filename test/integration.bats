@@ -3416,3 +3416,24 @@ _fold_shared() {
         [ "$(_snapshot)" = "$before" ]
     done
 }
+
+@test "integration: a fold point below a symlink of the user does not split" {
+    local name before
+    mkdir -p "$SOURCE_DIR/a/.config/d" "$SOURCE_DIR/b/.config/d" "$TEST_DIR/ext"
+    for name in a b; do echo "$name" > "$SOURCE_DIR/$name/.config/d/$name"; done
+    ln -s ../ext "$TARGET_DIR/.config"
+    export XDG_CONFIG_HOME="$TARGET_DIR/.config"
+    "$STOW_SH" -G -d "$SOURCE_DIR" -t "$TARGET_DIR" -S a
+    [ -L "$TEST_DIR/ext/d" ]
+    before="$(_snapshot)"
+
+    run "$STOW_SH" -G -d "$SOURCE_DIR" -t "$TARGET_DIR" -S b
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"restow that package in the same run (-R)"* ]]
+    [ "$(_snapshot)" = "$before" ]
+
+    # The remedy works.
+    run "$STOW_SH" -G -d "$SOURCE_DIR" -t "$TARGET_DIR" -S b -R a
+    [ "$status" -eq 0 ]
+    [ "$(cat "$TARGET_DIR/.config/d/a" "$TARGET_DIR/.config/d/b")" = $'a\nb' ]
+}

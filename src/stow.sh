@@ -882,7 +882,9 @@ stow_sh::__split_fold() {
     stow_sh::__record_plan "$other_pkg" "$target_dir" "${split_targets[@]}"
 
     if [[ "$(readlink -f "$parent")" != "$parent" ]]; then
+        # A restow runs first, and opens the directory of its own package.
         can_split=false
+        remedy="restow that package in the same run (-R) to share the directory"
     elif ! stow_sh::__is_linked_by_run "$other_pkg" \
         && ! stow_sh::__is_split_neutral "$source_dir" "$other_pkg" "${split_targets[@]}"; then
         can_split=false

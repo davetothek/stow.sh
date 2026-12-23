@@ -498,7 +498,8 @@ These cases stay a conflict:
   target fail in this run, or the annotations or the `--dotfiles` flag of this run
   give an entry another name than the fold point serves. The error names the remedy: stow both packages in one
   run. The eviction rules then decide, in each order of the packages.
-- The fold point lies below a symlink of the user.
+- The fold point lies below a symlink of the user. The remedy is a restow of the
+  other package in the same run, which runs first and opens the directory.
 - The source is a file. `--force` replaces the fold point then, as it replaces a
   file link of another package.
 
