@@ -136,7 +136,7 @@ bin/stow.sh  →  sets STOW_ROOT  →  exec src/main.sh "$@"
                     parse_args → setup_paths → compute_xdg_barriers
                                           │
                   two passes (pre-flight, then apply), each over
-                  restow, unstow, stow — for each package:
+                  unstow, restow, stow — for each package:
                                 load_stowignore
                                 scan_package      (find -type f)
                                 filter_candidates (stowignore + git + regex + glob)

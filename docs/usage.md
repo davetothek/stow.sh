@@ -72,8 +72,10 @@ An action flag (`-S`, `-D` or `-R`) applies to the packages that come after it.
   action is stow.
 - An action flag that has no package is an error if you also give other
   packages. An example is `stow.sh vim -D`.
-- In one run, stow.sh does the restow actions first, then the unstow actions,
-  then the stow actions.
+- In one run, stow.sh does the unstow actions first, then the restow actions,
+  then the stow actions. The sequence on the command line is not important.
+- If you name one package for `-D` and also for `-R` or `-S`, stow.sh unstows
+  that package after the restow actions.
 
 ## Unstow
 

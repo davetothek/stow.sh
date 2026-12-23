@@ -3785,3 +3785,37 @@ _fold_shared() {
     [ "$status" -eq 0 ]
     [ -z "$(ls -A "$dst")" ]
 }
+
+# ============================================================
+# Sequence of the actions
+# ============================================================
+
+@test "integration: a restow takes the paths of a package that the run unstows" {
+    local a="$SOURCE_DIR/a" b="$SOURCE_DIR/b" shape order
+    local -a args
+    for shape in file fold ignored; do
+        for order in "-D a -R b" "-R b -D a" "-D a -R b -S c"; do
+            rm -rf "$SOURCE_DIR" "$TARGET_DIR"
+            mkdir -p "$a/d" "$b/d" "$SOURCE_DIR/c/d" "$TARGET_DIR"
+            echo "c" > "$SOURCE_DIR/c/d/c"
+            echo "a" > "$a/d/a"
+            echo "b" > "$b/d/b"
+            [[ "$shape" != file ]] || echo "b" | tee "$b/d/a" > /dev/null
+            "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -S a
+            [ -L "$TARGET_DIR/d" ]
+            # A split would hide this file, so only the unstow opens the path.
+            [[ "$shape" != ignored ]] || { echo "x" > "$a/d/x"; echo "x" > "$a/.stowignore"; }
+
+            read -r -a args <<< "$order"
+            run "$STOW_SH" -n -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" "${args[@]}"
+            echo "$shape $order: $output"
+            [ "$status" -eq 0 ]
+            run "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" "${args[@]}"
+            echo "$shape $order: $output"
+            [ "$status" -eq 0 ]
+            [ "$(cat "$TARGET_DIR/d/b")" = "b" ]
+            [ -z "$(find -L "$TARGET_DIR" -type f -exec grep -l '^a$' {} +)" ]
+            [[ "$order" != *c ]] || [ "$(cat "$TARGET_DIR/d/c")" = "c" ]
+        done
+    done
+}
