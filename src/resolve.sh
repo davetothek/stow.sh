@@ -13,7 +13,7 @@
 # Depends on: log.sh, path.sh (ancestor walks), args.sh (is_folding_disabled and
 #             the package lists), filter.sh, scan.sh, fold.sh, conditions.sh
 #             (check_conditions, sanitize_path, has_annotation), dotfiles.sh
-#             (dotfiles_translate)
+#             (dotfiles_translate), stow.sh (__real_path)
 
 # Fold barriers of the run, as --barrier=PATH flags for fold_targets. main()
 # fills the list from the XDG directories.
@@ -32,8 +32,8 @@ declare -gi _stow_sh_resolve_count=0
 # Packages that failed to resolve. The first failure prints the error.
 declare -gA _stow_sh_resolve_failed=()
 
-# Directories that the run needs at the target: directory, relative to the
-# target → the package that links a file below it, or "*" for more than one.
+# Directories that the run needs at the target: real path of the directory (see
+# __real_path) → the package that links a file below it, or "*" for more than one.
 # __load_dir_owners fills the map one time for each run.
 declare -gA _stow_sh_dir_owners=()
 declare -g _stow_sh_owners_loaded=false
@@ -186,7 +186,7 @@ stow_sh::__load_dir_owners() {
     [[ "$_stow_sh_owners_loaded" == false ]] || return 0
     _stow_sh_owners_loaded=true
 
-    local package candidate dir
+    local package candidate dir real
     local -a pkg_candidates
     for package in "${_stow_sh_stow_packages[@]}" "${_stow_sh_restow_targets[@]}"; do
         # A failure is an error of the operation on that package.
@@ -199,10 +199,14 @@ stow_sh::__load_dir_owners() {
         done
         for dir in "${!dir_set[@]}"; do
             stow_sh::__link_rel "$dir"
-            if [[ "${_stow_sh_dir_owners[$_stow_sh_link_rel]:-$package}" == "$package" ]]; then
-                _stow_sh_dir_owners["$_stow_sh_link_rel"]="$package"
+            # shellcheck disable=SC2154  # set by setup_paths (args.sh)
+            stow_sh::__real_path "${_stow_sh_target%/}/$_stow_sh_link_rel" "$_stow_sh_target"
+            # shellcheck disable=SC2154  # set by __real_path (stow.sh)
+            real="$_stow_sh_real_path"
+            if [[ "${_stow_sh_dir_owners[$real]:-$package}" == "$package" ]]; then
+                _stow_sh_dir_owners["$real"]="$package"
             else
-                _stow_sh_dir_owners["$_stow_sh_link_rel"]="*"
+                _stow_sh_dir_owners["$real"]="*"
             fi
         done
     done
@@ -230,7 +234,8 @@ stow_sh::__find_shared_dirs() {
     done
     for dir in "${!dir_set[@]}"; do
         stow_sh::__link_rel "$dir"
-        [[ "${_stow_sh_dir_owners[$_stow_sh_link_rel]:-$pkg_dir}" == "$pkg_dir" ]] || _stow_sh_shared_dirs+=("$dir")
+        stow_sh::__real_path "${_stow_sh_target%/}/$_stow_sh_link_rel" "$_stow_sh_target"
+        [[ "${_stow_sh_dir_owners[$_stow_sh_real_path]:-$pkg_dir}" == "$pkg_dir" ]] || _stow_sh_shared_dirs+=("$dir")
     done
 }
 

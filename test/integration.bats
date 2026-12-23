@@ -3990,6 +3990,30 @@ _fold_shared() {
     done
 }
 
+@test "integration: two paths of one directory do not fold in one run" {
+    local names state
+    mkdir -p "$SOURCE_DIR/a/cfg/d" "$SOURCE_DIR/b/.config/d"
+    echo "a" > "$SOURCE_DIR/a/cfg/d/a"
+    echo "b" > "$SOURCE_DIR/b/.config/d/b"
+    export XDG_CONFIG_HOME="$TARGET_DIR/.config"
+
+    for state in fresh stowed; do
+        for names in "a b" "b a" b; do
+            [[ "$state" == stowed || "$names" != b ]] || continue
+            rm -rf "$TARGET_DIR"
+            mkdir -p "$TARGET_DIR/cfg"
+            ln -s cfg "$TARGET_DIR/.config"
+            [[ "$state" == fresh ]] || "$STOW_SH" -G -d "$SOURCE_DIR" -t "$TARGET_DIR" -S a
+            # shellcheck disable=SC2086
+            run "$STOW_SH" -G -d "$SOURCE_DIR" -t "$TARGET_DIR" -S $names
+            echo "$state $names: $output"
+            [ "$status" -eq 0 ]
+            [ "$(readlink "$TARGET_DIR/cfg/d/a")" = "../../../dotfiles/a/cfg/d/a" ]
+            [ "$(readlink "$TARGET_DIR/cfg/d/b")" = "../../../dotfiles/b/.config/d/b" ]
+        done
+    done
+}
+
 @test "integration: a fold point inside another package does not split" {
     local before
     # The user links ~/.config to a directory of package c, which holds a link
