@@ -436,7 +436,7 @@ point, and a fold point whose whole subtree the filter removed has none.
 `__sweep` closes that gap: before the link loop, it walks the package's
 directories, computes each one's link path, and hands any package-pointing
 symlink that the plan does not hold to `__unfold_stale`. It
-prunes at planned fold points, foreign symlinks, and paths absent from the
+prunes at planned fold points, symlinks of the user, and paths absent from the
 target, so it costs a few lstat calls per run. `restow_package` runs the sweep
 before its unstow phase, because the unstow deletes a fold point without a look
 at the files that it serves.
@@ -448,9 +448,13 @@ deletes the links of the package that are still there:
   path. An unstow moves no file: what the fold point served, also untracked
   application state, stays in the package directory, and a warning names that
   directory.
-- `__unlink_swept_link` — a link to a filtered file, or to a symlink of the
+- `__unlink_swept_link` — the link to a filtered file, or to a symlink of the
   package that an auto-unfold linked. The link content must equal what stow
   writes for that entry, so a link of the user or of another package stays.
+
+This walk also descends through a symlink of the user to a directory
+(`~/.config → /elsewhere`), as a stow links through it, but never into the source
+directory or a package.
 
 The filters of an unstow therefore do not protect a link: `-D pkg -I PATTERN`
 removes the matching links too. A stow or a restow leaves the link of a file that

@@ -552,24 +552,30 @@ stow_sh::__unlink_targets() {
 #   * A symlink where the package has a file or a symlink — an unstow deletes it
 #     if stow made it (__unlink_swept_link). A stow leaves it.
 #   * A real directory — descend: a deeper link can hide below it.
-#   * Anything else — prune. A foreign symlink is not stow's, and below a
-#     path that does not exist at the target, nothing is stowed. A path in the
-#     stow source directory is package content, not a target.
+#   * A foreign symlink to a directory — it stays. A stow links through it, so an
+#     unstow descends. A stow prunes, because an eviction has no safe place
+#     there.
+#   * Anything else — prune. Below a path that does not exist at the target,
+#     nothing is stowed. A path in the stow source directory is package
+#     content, not a target.
 #
-# The walk descends only where the target mirrors the package with real
+# The walk descends only where the target mirrors the package with
 # directories, so the cost is a few lstat calls per run.
 #
-# Usage: stow_sh::__sweep stow|unstow pkg_dir rel target_dir
+# Usage: stow_sh::__sweep stow|unstow pkg_dir rel target_dir [real_dir]
 #   rel — package-relative directory, "" at the package root
+#   real_dir — canonical path of the directory that rel maps to at the target
+#              (default: target_dir)
 # Returns: 0 on success, 1 if an operation reported an error
 stow_sh::__sweep() {
     local mode="$1"
     local pkg_dir="$2"
     local rel="$3"
     local target_dir="$4"
+    local real_dir="${5:-$4}"
 
     local had_error=false
-    local entry name link_path is_dir link_target
+    local entry name link_path real_path is_dir link_target
     stow_sh::__list_dir "$pkg_dir${rel:+/$rel}"
     # shellcheck disable=SC2154  # set by __list_dir (path.sh)
     for entry in "${_stow_sh_entries[@]}"; do
@@ -587,25 +593,32 @@ stow_sh::__sweep() {
             link_path="${link_path%/*}/$_stow_sh_dtrans"
         fi
 
+        real_path="${real_dir%/}/${link_path##*/}"
+
         # The plan covers this path — prune, whatever its current form.
         [[ -n "${_stow_sh_planned_links[$link_path]+set}" ]] && continue
         stow_sh::__is_vacated "$link_path" "$target_dir" && continue
-        stow_sh::__is_in_source "$link_path" "$target_dir" && continue
+        stow_sh::__is_in_source "$real_path" "$target_dir" && continue
 
         if [[ "$is_dir" == false ]]; then
-            stow_sh::__unlink_swept_link "$entry" "$link_path" "$target_dir" || had_error=true
+            stow_sh::__unlink_swept_link "$entry" "$link_path" "$real_path" "$target_dir" || had_error=true
         elif [[ -L "$link_path" ]]; then
             link_target="$(readlink -f "$link_path")"
-            # After the operation, the target below holds only fresh content.
-            # A kept or foreign symlink hides nothing of stow's. No descent.
-            stow_sh::__is_within "$link_target" "$pkg_dir" || continue
-            if [[ "$mode" == stow ]]; then
-                stow_sh::__unfold_stale "$link_path" "$link_target" "$target_dir" || had_error=true
-            else
-                stow_sh::__unlink_swept_fold "$link_path" "$link_target" "$pkg_dir" "$target_dir" || had_error=true
+            # After the operation, the target below holds only fresh content,
+            # and a kept symlink hides nothing of stow's. No descent.
+            if stow_sh::__is_within "$link_target" "$pkg_dir"; then
+                if [[ "$mode" == stow ]]; then
+                    stow_sh::__unfold_stale "$link_path" "$link_target" "$target_dir" || had_error=true
+                else
+                    stow_sh::__unlink_swept_fold "$link_path" "$real_path" "$link_target" "$pkg_dir" "$target_dir" || had_error=true
+                fi
+            elif [[ "$mode" == unstow && -d "$link_path" ]]; then
+                # A link_target in the source directory gives no entry below:
+                # each real_path fails the source check above.
+                stow_sh::__sweep "$mode" "$pkg_dir" "${rel:+$rel/}$name" "$target_dir" "$link_target" || had_error=true
             fi
         elif [[ -d "$link_path" ]]; then
-            stow_sh::__sweep "$mode" "$pkg_dir" "${rel:+$rel/}$name" "$target_dir" || had_error=true
+            stow_sh::__sweep "$mode" "$pkg_dir" "${rel:+$rel/}$name" "$target_dir" "$real_path" || had_error=true
         fi
     done
 
@@ -619,13 +632,15 @@ stow_sh::__sweep() {
 # A dry-run still sees a symlink where this pass makes a link or a directory.
 # A user's link to another path of the package stays.
 #
-# Usage: stow_sh::__unlink_swept_fold fold_link source_dir pkg_dir target_dir
+# Usage: stow_sh::__unlink_swept_fold fold_link real_path source_dir pkg_dir \
+#        target_dir
+#   real_path — canonical form of fold_link, the key of a claim
 # Returns: 0 on success, 1 if a command failed or would fail
 stow_sh::__unlink_swept_fold() {
-    [[ -z "${_stow_sh_claims[$1]+set}" && -z "${_stow_sh_claimed_under[$1]+set}" ]] || return 0
-    stow_sh::__is_own_link "$2" "$1" "$3" "$4" || return 0
-    stow_sh::__unlink "$1" "$4" || return 1
-    stow_sh::is_preflight || stow_sh::log warn "Fold point '$1' served filtered files. They stay in the package at '$2'."
+    [[ -z "${_stow_sh_claims[$2]+set}" && -z "${_stow_sh_claimed_under[$2]+set}" ]] || return 0
+    stow_sh::__is_own_link "$3" "$1" "$4" "$5" || return 0
+    stow_sh::__unlink "$1" "$5" || return 1
+    stow_sh::is_preflight || stow_sh::log warn "Fold point '$1' served filtered files. They stay in the package at '$3'."
 }
 
 # Delete the link to a file or a symlink of the package that the sweep of an
@@ -635,18 +650,19 @@ stow_sh::__unlink_swept_fold() {
 # that resolves to the same file can be one of the user, or the entry can be a
 # symlink to a file of another package.
 #
-# Usage: stow_sh::__unlink_swept_link entry link_path target_dir
+# Usage: stow_sh::__unlink_swept_link entry link_path real_path target_dir
 #   entry — path of the file or symlink in the package
+#   real_path — canonical form of link_path, the key of a claim
 # Returns: 0 on success, 1 if a command failed or would fail
 stow_sh::__unlink_swept_link() {
     [[ -L "$2" ]] || return 0
-    [[ "${_stow_sh_claims[$2]:-$1}" == "$1" && -z "${_stow_sh_claimed_under[$2]+set}" ]] || return 0
+    [[ "${_stow_sh_claims[$3]:-$1}" == "$1" && -z "${_stow_sh_claimed_under[$3]+set}" ]] || return 0
     stow_sh::__readlink_cached "$2"
-    stow_sh::__parent_of "$2"
+    stow_sh::__parent_of "$3"
     stow_sh::__relpath "$_stow_sh_parent" "$1"
     # shellcheck disable=SC2154  # set by __relpath (path.sh)
     [[ "$_stow_sh_readlink" == "$_stow_sh_rel" ]] || return 0
-    stow_sh::__unlink "$2" "$3"
+    stow_sh::__unlink "$2" "$4"
 }
 
 # Take a stale fold point apart. Replace the directory symlink with a real
@@ -1472,8 +1488,7 @@ stow_sh::__clear_real_path() {
 # into the package, --force removes it), or hold a real directory where the
 # source is a directory too (auto-unfold: link each child).
 #
-# The symlink content is always relative. __relpath computes it in pure bash,
-# and realpath computes it when an ancestor is a foreign symlink.
+# The symlink content is always relative, from the canonical parent of the link.
 #
 # Usage: stow_sh::__create_link source_path link_path pkg_dir target_dir
 # Returns: 0 on success, 1 on unresolvable conflict or a failed command
@@ -1546,12 +1561,9 @@ stow_sh::__create_link() {
     local link_dir="$_stow_sh_parent"
 
     local rel_source
-    if [[ "$_stow_sh_ancestor_foreign" == true ]]; then
-        rel_source="$(realpath -m --relative-to="$link_dir" "$source_path")"
-    else
-        stow_sh::__relpath "$link_dir" "$source_path"
-        rel_source="$_stow_sh_rel"
-    fi
+    stow_sh::__parent_of "$claim_path"
+    stow_sh::__relpath "$_stow_sh_parent" "$source_path"
+    rel_source="$_stow_sh_rel"
 
     if [[ "$_stow_sh_link_void" == true ]]; then
         # What a check finds through an unfolded fold point is the content of

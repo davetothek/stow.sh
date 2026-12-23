@@ -3369,3 +3369,50 @@ _fold_shared() {
     [ "$status" -eq 0 ]
     [ -z "$(ls -A "$TARGET_DIR")" ]
 }
+
+@test "integration: unstow sweeps below a symlinked directory of the user" {
+    local dest before
+    mkdir -p "$SOURCE_DIR/a/.config/d" "$SOURCE_DIR/a/.config/both"
+    echo "x" | tee "$SOURCE_DIR/a/.config/d/x" "$SOURCE_DIR/a/.config/both/x" > "$SOURCE_DIR/a/.config/f"
+    ln -s x "$SOURCE_DIR/a/.config/both/lnk"
+
+    # The directory lies outside the target, and below it.
+    for dest in ../ext real; do
+        rm -rf "$TARGET_DIR" "$TEST_DIR/ext" "$SOURCE_DIR/a/.stowignore"
+        mkdir -p "$TARGET_DIR"
+        ln -s "$dest" "$TARGET_DIR/.config"
+        mkdir -p "$TARGET_DIR/$dest/both"
+        echo "user" > "$TARGET_DIR/$dest/both/user"
+        before="$(_snapshot)"
+        XDG_CONFIG_HOME="$TARGET_DIR/.config" "$STOW_SH" -G -d "$SOURCE_DIR" -t "$TARGET_DIR" -S a
+        [ -L "$TARGET_DIR/$dest/d" ]
+        [ -L "$TARGET_DIR/$dest/both/lnk" ]
+
+        echo ".config" > "$SOURCE_DIR/a/.stowignore"
+        run "$STOW_SH" -G -d "$SOURCE_DIR" -t "$TARGET_DIR" -D a
+        [ "$status" -eq 0 ]
+        rm "$SOURCE_DIR/a/.stowignore"
+        [ "$(_snapshot)" = "$before" ]
+    done
+}
+
+@test "integration: the sweep of an unstow stays out of the source directory" {
+    local dest before
+    # The user links a directory of package a to package b, and to a directory
+    # that holds the source directory.
+    mkdir -p "$SOURCE_DIR/a/d/dotfiles/b" "$SOURCE_DIR/b"
+    echo "a" | tee "$SOURCE_DIR/a/d/g" > "$SOURCE_DIR/a/d/dotfiles/b/f"
+    echo "b" > "$SOURCE_DIR/b/keep"
+    # The content is what stow writes for an entry of a, through each link.
+    ln -s ../a/d/g "$SOURCE_DIR/b/g"
+    ln -s ../a/d/dotfiles/b/f "$SOURCE_DIR/b/f"
+    echo "*" > "$SOURCE_DIR/a/.stowignore"
+
+    for dest in ../dotfiles/b ..; do
+        ln -sfn "$dest" "$TARGET_DIR/d"
+        before="$(_snapshot)"
+        run "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -D a
+        [ "$status" -eq 0 ]
+        [ "$(_snapshot)" = "$before" ]
+    done
+}
