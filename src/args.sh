@@ -218,13 +218,20 @@ stow_sh::__require_value() {
     fi
 }
 
+# Test a regex against the empty string.
+#
+# Usage: stow_sh::__try_regex pattern
+# Returns: 0 on a match, 1 on no match, 2 when bash cannot compile the regex
+stow_sh::__try_regex() {
+    [[ "" =~ $1 ]] 2> /dev/null
+}
+
 # Add a -i pattern, or exit with an error when bash cannot compile it.
 #
 # Usage: stow_sh::__add_ignore_regex pattern
 stow_sh::__add_ignore_regex() {
     local status=0
-    # A match test returns 2 for a regex that does not compile
-    [[ "" =~ $1 ]] 2> /dev/null || status=$?
+    stow_sh::__try_regex "$1" || status=$?
     if [[ $status -eq 2 ]]; then
         stow_sh::log error "Invalid ignore regex: '$1'"
         exit 1
