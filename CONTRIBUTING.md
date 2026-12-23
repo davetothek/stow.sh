@@ -2,58 +2,69 @@
 
 ## Prerequisites
 
-- Bash 4.4+, GNU coreutils and GNU findutils
-- [bats-core](https://github.com/bats-core/bats-core) for tests
-- [shellcheck](https://www.shellcheck.net/) for linting
-- [shfmt](https://github.com/mvdan/sh) 3.15.0 for formatting (configured in
-  `.editorconfig`)
-- [commitizen](https://commitizen-tools.github.io/commitizen/) for version bumps
+You need these tools:
 
-bats, shellcheck and shfmt are declared in `mise.toml` (shellcheck and shfmt
-pinned to the versions CI installs), so with
-[mise](https://mise.jdx.dev/) installed they are set up with:
+| Tool | Use |
+|------|-----|
+| Bash 4.4 or later, GNU coreutils, GNU findutils | Run stow.sh |
+| [bats-core](https://github.com/bats-core/bats-core) | Run the tests |
+| [shellcheck](https://www.shellcheck.net/) 0.11.0 | Find defects in the shell code |
+| [shfmt](https://github.com/mvdan/sh) 3.15.0 | Format the shell code. `.editorconfig` holds its rules |
+| [commitizen](https://commitizen-tools.github.io/commitizen/) | Make a release |
+
+`mise.toml` lists bats, shellcheck and shfmt. The shellcheck and shfmt versions
+are the same as the versions that CI installs. If you have
+[mise](https://mise.jdx.dev/), install the tools with this command:
 
 ```bash
 mise install
 ```
 
-`make lint` aborts without shellcheck or shfmt, and `make test` aborts without
-bats. The pre-commit hook skips a target whose tool is missing and prints a
-warning, so without the tools a commit can pass while verifying nothing.
+If a tool is missing:
+
+- `make lint` stops if shellcheck or shfmt is missing.
+- `make test` stops if bats is missing.
+- The pre-commit hook skips a check when its tool is missing, and it prints a
+  warning. Thus, without the tools, a commit can pass with no check.
 
 ## Development setup
 
-Run directly from the source tree -- `bin/stow.sh` resolves all paths relative to itself:
+You can run stow.sh from the source tree. `bin/stow.sh` finds the other files
+from its own location.
 
-```bash
-# Add bin/ to PATH, or symlink:
-ln -sf "$(pwd)/bin/stow.sh" ~/.local/bin/stow.sh
-```
+1. Add `bin/` to your `PATH`, or make a symlink:
 
-Install the git hooks:
+   ```bash
+   ln -sf "$(pwd)/bin/stow.sh" ~/.local/bin/stow.sh
+   ```
 
-```bash
-make hooks
-```
+2. Install the git hooks:
 
-This installs:
+   ```bash
+   make hooks
+   ```
 
-- `commit-msg` — validates the Conventional Commits format
-- `pre-commit` — runs `make lint` and `make test`, blocking the commit on
-  failure (a missing tool is skipped with a warning; CI is the backstop)
+The command installs two hooks:
 
-Bypass the pre-commit hook for a work-in-progress commit with
-`git commit --no-verify` (not recommended for shared branches).
+| Hook | Function |
+|------|----------|
+| `commit-msg` | Makes sure that the commit message has the Conventional Commits format |
+| `pre-commit` | Runs `make lint` and `make test`. If one of them fails, the hook stops the commit |
+
+CI runs the same checks on each pull request.
+
+To skip the pre-commit hook for an incomplete commit, use
+`git commit --no-verify`. Do not do this on a branch that other persons use.
 
 ## Linting
 
 ```bash
-make lint   # shellcheck + shfmt -d, both required
-make fmt    # apply shfmt formatting in place
+make lint   # run shellcheck and show the shfmt diff
+make fmt    # format the files with shfmt
 ```
 
-`make lint` fails on a shellcheck finding or a shfmt diff. `make fmt` resolves
-the diff.
+`make lint` fails if shellcheck reports a defect, or if shfmt shows a diff.
+`make fmt` corrects the format.
 
 ## Running tests
 
@@ -63,22 +74,23 @@ make test
 bats --verbose-run test/
 ```
 
-The suite holds unit, integration and end-to-end tests:
+The tests are in these files:
 
-| File | Scope |
+| File | Tests |
 |------|-------|
-| `test/args.bats` | CLI argument parsing |
-| `test/conditions.bats` | Annotation parsing, condition evaluation, plugins |
-| `test/dotfiles.bats` | `--dotfiles` name translation |
-| `test/filter.bats` | Git-aware, regex, glob, stowignore filtering |
-| `test/fold.bats` | Directory folding, barriers, exclusions |
-| `test/integration.bats` | End-to-end via `bin/stow.sh` |
+| `test/args.bats` | The command-line arguments |
+| `test/conditions.bats` | Annotations, conditions, plugins |
+| `test/dotfiles.bats` | The `--dotfiles` names |
+| `test/filter.bats` | The filters: `.stowignore`, git, regex, glob |
+| `test/fold.bats` | Directory folding, barriers, ignored files |
+| `test/integration.bats` | Full runs of `bin/stow.sh` |
 | `test/path.bats` | Path and directory helpers |
-| `test/scan.bats` | Package directory scanning |
-| `test/stow.bats` | Stow/unstow operations |
-| `test/xdg.bats` | XDG barrier computation |
+| `test/scan.bats` | The scan of a package directory |
+| `test/stow.bats` | The stow and unstow operations |
+| `test/xdg.bats` | The XDG barriers |
 
-Always run `make test` after changes and fix any regressions.
+After each change, run `make test`. If a test fails, correct the cause before
+you continue.
 
 ## Project structure
 
@@ -132,7 +144,11 @@ bin/stow.sh  →  sets STOW_ROOT  →  exec src/main.sh "$@"
                                 stow/unstow/restow_package
 ```
 
-`AGENTS.md` describes the pre-flight, folding and stale fold points in detail.
+stow.sh does each run in two passes. The first pass is the pre-flight: it
+changes nothing, and it finds the conflicts. The second pass makes the changes.
+
+`AGENTS.md` gives the details of the pre-flight, directory folding and stale
+fold points.
 
 ### Module dependency graph
 
@@ -156,20 +172,28 @@ main.sh
 
 ### Naming conventions
 
-- Functions: `stow_sh::` namespace prefix
-- Condition predicates: `stow_sh::condition::<type>`
-- State variables: `_stow_sh_` prefix; read them without a fork (predicate or
-  variable, not `$(stow_sh::get_…)`)
+- A function name starts with `stow_sh::`. The function `main` is the only
+  exception.
+- A condition function has the name `stow_sh::condition::<type>`.
+- A state variable starts with `_stow_sh_`.
+- In `src/`, read a state variable directly, or use its test function
+  (`stow_sh::is_force`). Do not use `$(stow_sh::get_…)`, because a command
+  substitution starts a new process.
 
 ## Commit convention
 
-This project enforces [Conventional Commits](https://www.conventionalcommits.org/). The `commit-msg` hook validates format.
+Write each commit message in the
+[Conventional Commits](https://www.conventionalcommits.org/) format. The
+`commit-msg` hook examines the message.
 
 **Format**: `<type>[(<scope>)][!]: <description>`
 
 **Types**: `feat`, `fix`, `docs`, `style`, `refactor`, `perf`, `test`, `build`, `ci`, `chore`, `revert`
 
-**Scopes** (optional): `stow`, `fold`, `filter`, `scan`, `args`, `log`, `xdg`, `conditions`
+**Scopes** (not mandatory): `stow`, `fold`, `filter`, `scan`, `args`, `log`, `xdg`, `conditions`
+
+Use `!` before the colon for a change that is not compatible, for example
+`refactor(stow)!: ...`.
 
 **Examples**:
 ```
@@ -181,44 +205,65 @@ test(integration): add auto-unfold end-to-end tests
 
 ## Shell style
 
-- **Linter**: shellcheck 0.11.0, as CI installs it (must pass clean; run `make lint`)
-- **Formatter**: shfmt (configured in `.editorconfig`; run `make fmt`)
-- **Indentation**: 4 spaces
-- **Error mode**: `set -euo pipefail` in all entrypoints
-- **Namespace**: all functions except `main` use the `stow_sh::` prefix
-- **Output**: user-facing output to stdout, log/debug to stderr
-- **Quoting**: always quote variables
+- **shellcheck:** the code must have no shellcheck findings. Run `make lint`.
+- **shfmt:** format the code with `make fmt`. `.editorconfig` holds the rules.
+- **Indentation:** use 4 spaces.
+- **Error mode:** each entry point sets `set -euo pipefail`.
+- **Names:** see [Naming conventions](#naming-conventions).
+- **Output:** write the reports for the user to stdout. Write log and debug
+  lines to stderr.
+- **Quotes:** always put variables in double quotes.
 
 ## Releasing
 
-**Always use `make release`** to bump versions. Never manually edit `src/version.sh` or `.cz.toml`.
+**Always use `make release` to make a release.** Do not edit `src/version.sh`
+or `.cz.toml` manually, and do not make a version tag manually.
 
-```bash
-make release          # clean tree check → hooks → lint → tests → cz bump (changelog + tag)
-git push && git push --tags   # triggers the release workflow
-```
+1. Make sure that the work tree is clean.
+2. Run `make release`. The command installs the hooks, runs the lint and the
+   tests, and then runs `cz bump`. `cz bump` sets the new version, writes
+   `CHANGELOG.md`, makes the commit and makes the tag.
+3. Push the commit and the tag:
 
-Every pull request and every push to `main` runs `make lint` and `make test`
-via GitHub Actions (`.github/workflows/ci.yml`). The release workflow
-(`release.yml`) runs the same targets on a `v*` tag and attaches three artifacts to the GitHub Release:
+   ```bash
+   git push && git push --tags
+   ```
 
-- `stow.sh` — single self-contained executable (build locally with `make bundle`)
-- `stow.sh-<version>.tar.gz` — source tarball (extract + `make install`)
-- `SHA256SUMS` — checksums for both
+The tag starts the release workflow.
+
+GitHub Actions runs these workflows:
+
+| Workflow | Starts on | Does |
+|----------|-----------|------|
+| `.github/workflows/ci.yml` | Each pull request, and each push to `main` | `make lint` and `make test` |
+| `.github/workflows/release.yml` | A `v*` tag | `make lint`, `make test`, then the release files |
+
+The release workflow adds three files to the GitHub Release:
+
+| File | Contents |
+|------|----------|
+| `stow.sh` | All of stow.sh in one executable file. Build it locally with `make bundle` |
+| `stow.sh-<version>.tar.gz` | The source. Extract it, then run `make install` |
+| `SHA256SUMS` | The checksums of the two files |
 
 ## Adding a condition plugin
 
-Create a file in `conditions.d/` with a function named `stow_sh::condition::<type>`:
+1. Make a file in `conditions.d/`.
+2. In the file, define a function with the name `stow_sh::condition::<type>`.
+3. Make the function return 0 when the condition is true, and 1 when it is
+   false.
 
 ```bash
 # conditions.d/mycheck.sh
 stow_sh::condition::mycheck() {
-    local arg="${1:-}"    # part after the dot (e.g. mycheck.foo → "foo")
-    # return 0 if condition is met, 1 otherwise
+    local arg="${1:-}"    # the text after the dot: mycheck.foo gives "foo"
+    # return 0 if the condition is true, 1 if it is false
 }
 ```
 
-The argument after the dot in `##mycheck.value` is passed as `$1`. A condition
-without a dot receives no argument.
+The function gets the text after the dot as `$1`. For `##mycheck.value`, `$1`
+is `value`. A condition without a dot gets no argument.
 
-Add tests in `test/conditions.bats` and update the built-in conditions table in `docs/conditions.md`.
+4. Add tests to `test/conditions.bats`.
+5. Add the condition to the table of built-in conditions in
+   `docs/conditions.md`.
