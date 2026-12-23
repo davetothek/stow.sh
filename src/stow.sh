@@ -12,7 +12,8 @@
 # the link name, create parent directories, and create the symlink.
 #
 # Unstow: for each target, verify the symlink points into the package,
-# remove it, and clean up empty parent directories.
+# remove it, and clean up empty parent directories. A path that holds no link of
+# the package stays.
 #
 # Depends on: log.sh, args.sh (is_dry_run, is_force, is_adopt, is_evict, the
 #             source directory _stow_sh_source, and the package lists),
@@ -56,6 +57,10 @@ declare -gA _stow_sh_evict_tracked=()
 # eviction is off or the package is outside git. The caller then treats the
 # files below the fold point as already stowed.
 declare -g _stow_sh_fold_kept=false
+
+# Name of the package that the run works on, as the command line gives it.
+# main.sh sets it for the reports.
+declare -g _stow_sh_package_name=""
 
 # True after an operation moves a file into or out of a package directory.
 # main.sh then drops the cached resolution of that package.
@@ -511,6 +516,8 @@ stow_sh::__unlink_targets() {
     # Reset ancestor tracking for this package (global so __remove_link can access it).
     # Prevents duplicate reports when multiple files share the same ancestor fold point.
     declare -gA _stow_sh_handled_ancestors=()
+    # Link paths that __skip_unowned reported for this package.
+    declare -gA _stow_sh_skipped_links=()
 
     stow_sh::log debug 1 "Unstowing ${#resolved_targets[@]} targets from '$pkg_dir' out of '$target_dir'"
     stow_sh::__prime_readlink_cache "$target_dir" "${resolved_targets[@]}"
@@ -1167,18 +1174,6 @@ stow_sh::__is_claimed_by_other() {
     [[ -n "${_stow_sh_claimed_under[$2]+set}" && ! -d "$1" ]]
 }
 
-# The same check for a link path below a foreign symlink, where the claims hold
-# the canonical path. It forks, so the callers use it only before an error.
-#
-# Usage: stow_sh::__is_alias_claimed_by_other source_path link_path pkg_dir target_dir
-stow_sh::__is_alias_claimed_by_other() {
-    [[ ${#_stow_sh_claims[@]} -gt 0 ]] || return 1
-    local canonical_dir
-    stow_sh::__parent_of "$2"
-    canonical_dir="$(readlink -f "$_stow_sh_parent")" || return 1
-    stow_sh::__is_claimed_by_other "$1" "${canonical_dir%/}/${2##*/}" "$3" "$4"
-}
-
 # Collect the packages that lie outside the stow source directory: each visible
 # entry of the source directory that is a symlink to a directory, and each
 # package of this run. A directory that holds the target is left out. Every
@@ -1636,42 +1631,18 @@ stow_sh::__is_own_link() {
     [[ "$2" == "${4%/}/$_stow_sh_link_rel" ]]
 }
 
-# Check if the conditions of a package path fail on this machine. Stow makes no
-# link for such a path, so a path of the user can sit at its link path.
+# Report a link path where the package holds no link. An unstow leaves it as it
+# is, without an error: a file or a directory of the user, or a link of the user
+# or of another package. Variants of a file share a link path, so the set
+# _stow_sh_skipped_links keeps the report to one line.
 #
-# The unstow calls this only for a path that no link of the package holds. A
-# link that a run made while the conditions passed is still removed.
-#
-# Usage: stow_sh::__is_inactive source_path pkg_dir
-# Returns: 0 if a condition fails, 1 if all pass or the path has none
-stow_sh::__is_inactive() {
-    local rel="${1#"$2"/}"
-    stow_sh::has_annotation "$rel" || return 1
-    stow_sh::check_conditions "$rel" && return 1
-    stow_sh::log debug 1 "Nothing to unstow for '$rel' — conditions not met"
-    return 0
-}
-
-# Check if a link of another package holds a link path: at the path, or as a fold
-# point above it. Such a link is not one to unstow, and no error. It forks, so the
-# callers use it only before an error.
-#
-# Usage: stow_sh::__is_held_by_other link_path pkg_dir target_dir
-# Returns: 0 if another package of the source directory holds the path, 1 otherwise
-stow_sh::__is_held_by_other() {
-    local path="$1" link_target
-    while [[ "$path" != "$3" && "$path" != "/" ]]; do
-        if [[ -L "$path" ]]; then
-            link_target="$(readlink -f "$path")"
-            if stow_sh::__find_fold_package "$link_target" "$path" "$3" && [[ "$_stow_sh_fold_package" != "$2" ]]; then
-                stow_sh::log debug 1 "Nothing to unstow at '$1' — '$path' belongs to package '$_stow_sh_fold_package'"
-                return 0
-            fi
-        fi
-        stow_sh::__parent_of "$path"
-        path="$_stow_sh_parent"
-    done
-    return 1
+# Usage: stow_sh::__skip_unowned link_path pkg_dir
+stow_sh::__skip_unowned() {
+    [[ -z "${_stow_sh_skipped_links[$1]+set}" ]] || return 0
+    _stow_sh_skipped_links["$1"]=1
+    local package="${_stow_sh_package_name:-${2##*/}}"
+    stow_sh::log debug 1 "Skipping '$1' — not a link of '$package'"
+    stow_sh::report "~" "skip $1 (not a link of $package)"
 }
 
 # Remove the fold point that covers a link path, if an ancestor directory is
@@ -1679,9 +1650,8 @@ stow_sh::__is_held_by_other() {
 # removes it, and the later files find it in _stow_sh_handled_ancestors.
 #
 # Usage: stow_sh::__remove_covering_fold source_path link_path pkg_dir target_dir
-# Returns: 0 on success, or if the conditions of source_path fail or another
-#          package holds link_path, 1 if no ancestor covers link_path or the
-#          removal fails
+# Returns: 0 on success, or if no ancestor covers link_path, 1 if the removal
+#          fails
 stow_sh::__remove_covering_fold() {
     local source_path="$1"
     local link_path="$2"
@@ -1719,11 +1689,7 @@ stow_sh::__remove_covering_fold() {
         stow_sh::__parent_of "$dir"
         dir="$_stow_sh_parent"
     done
-    stow_sh::__is_alias_claimed_by_other "$source_path" "$link_path" "$pkg_dir" "$target_dir" && return 0
-    stow_sh::__is_inactive "$source_path" "$pkg_dir" && return 0
-    stow_sh::__is_held_by_other "$link_path" "$pkg_dir" "$target_dir" && return 0
-    stow_sh::log error "Cannot unstow: '$link_path' is not a symlink"
-    return 1
+    stow_sh::__skip_unowned "$link_path" "$pkg_dir"
 }
 
 # Remove a single symlink if it points to the expected source, or to another
@@ -1731,13 +1697,11 @@ stow_sh::__remove_covering_fold() {
 #
 # After removal, cleans up empty parent directories up to (but not
 # including) target_dir. A real directory where the source is a directory too
-# is an auto-unfolded fold point: each child is removed on its own. A path of
-# the user where the conditions of the source fail stays, without an error. So
-# does a link of another package.
+# is an auto-unfolded fold point: each child is removed on its own. A link path
+# that holds no link of the package stays, without an error (__skip_unowned).
 #
 # Usage: stow_sh::__remove_link expected_source link_path pkg_dir target_dir
-# Returns: 0 on success, 1 if the link doesn't point where expected or a
-#          command failed
+# Returns: 0 on success, 1 if a command failed
 stow_sh::__remove_link() {
     local expected_source="$1"
     local link_path="$2"
@@ -1790,11 +1754,8 @@ stow_sh::__remove_link() {
         canonical_source="$(readlink -f "$expected_source")"
         if [[ "$actual_target" != "$canonical_source" ]] \
             && ! stow_sh::__is_own_link "$actual_target" "$link_path" "$pkg_dir" "$target_dir"; then
-            stow_sh::__is_alias_claimed_by_other "$expected_source" "$link_path" "$pkg_dir" "$target_dir" && return 0
-            stow_sh::__is_inactive "$expected_source" "$pkg_dir" && return 0
-            stow_sh::__is_held_by_other "$link_path" "$pkg_dir" "$target_dir" && return 0
-            stow_sh::log error "Cannot unstow: '$link_path' points to '$actual_target', not '$canonical_source'"
-            return 1
+            stow_sh::__skip_unowned "$link_path" "$pkg_dir"
+            return
         fi
     fi
 

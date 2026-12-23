@@ -310,24 +310,24 @@ teardown() {
     [ "$status" -eq 0 ]
 }
 
-@test "unstow_package refuses to remove symlink pointing elsewhere" {
+@test "unstow_package skips a symlink pointing elsewhere" {
     echo "content" > "$PKG_DIR/.bashrc"
     ln -s "/some/other/.bashrc" "$TARGET_DIR/.bashrc"
 
     run stow_sh::unstow_package "$PKG_DIR" "$TARGET_DIR" ".bashrc"
-    [ "$status" -eq 1 ]
-    [[ "$output" == *"Cannot unstow"* ]]
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"~ skip $TARGET_DIR/.bashrc (not a link of "* ]]
     # Symlink should be untouched
-    [ -L "$TARGET_DIR/.bashrc" ]
+    [ "$(readlink "$TARGET_DIR/.bashrc")" = "/some/other/.bashrc" ]
 }
 
-@test "unstow_package refuses to remove non-symlink" {
+@test "unstow_package skips a non-symlink" {
     echo "content" > "$PKG_DIR/.bashrc"
     echo "real file" > "$TARGET_DIR/.bashrc"
 
     run stow_sh::unstow_package "$PKG_DIR" "$TARGET_DIR" ".bashrc"
-    [ "$status" -eq 1 ]
-    [[ "$output" == *"not a symlink"* ]]
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"~ skip $TARGET_DIR/.bashrc (not a link of "* ]]
     # File should be untouched
     [ "$(cat "$TARGET_DIR/.bashrc")" = "real file" ]
 }

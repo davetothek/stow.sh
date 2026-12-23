@@ -2326,16 +2326,16 @@ assert_aborts_unchanged() {
     [ "$(cat "$TARGET_DIR/.rc")" = "new" ]
 }
 
-@test "integration: unstow refuses a link to another path of the package" {
+@test "integration: unstow skips a link to another path of the package" {
     mkdir -p "$SOURCE_DIR/pkg"
     echo "a" > "$SOURCE_DIR/pkg/.a"
     echo "b" > "$SOURCE_DIR/pkg/.b"
     ln -s "../dotfiles/pkg/.b" "$TARGET_DIR/.a"
 
     run "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -D pkg
-    [ "$status" -eq 1 ]
-    [[ "$output" == *"Cannot unstow: '$TARGET_DIR/.a' points to"* ]]
-    [ -L "$TARGET_DIR/.a" ]
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"~ skip $TARGET_DIR/.a (not a link of pkg)"* ]]
+    [ "$(readlink "$TARGET_DIR/.a")" = "../dotfiles/pkg/.b" ]
 }
 
 @test "integration: unstow leaves the links that the same run made for another package" {
@@ -2442,15 +2442,15 @@ assert_aborts_unchanged() {
     [ -z "$(ls -A "$TARGET_DIR")" ]
 }
 
-@test "integration: unstow refuses a user file at a variant that is active" {
+@test "integration: unstow skips a user file at a variant that is active" {
     mkdir -p "$SOURCE_DIR/pkg"
     echo "a" > "$SOURCE_DIR/pkg/.rc##extension"
     echo "b" > "$SOURCE_DIR/pkg/.rc##no"
     echo "user" > "$TARGET_DIR/.rc"
 
     run "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -D pkg
-    [ "$status" -eq 1 ]
-    [[ "$output" == *"Cannot unstow: '$TARGET_DIR/.rc' is not a symlink"* ]]
+    [ "$status" -eq 0 ]
+    [ "$(grep -cFx "~ skip $TARGET_DIR/.rc (not a link of pkg)" <<< "$output")" -eq 1 ]
     [ "$(cat "$TARGET_DIR/.rc")" = "user" ]
 }
 
@@ -3276,12 +3276,14 @@ _fold_shared() {
     # A link that is not at its own path is a link of the user.
     ln -sfn ../dotfiles/b "$TARGET_DIR/d"
     run "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -D a
-    [ "$status" -eq 1 ]
+    [ "$status" -eq 0 ]
+    [ "$(readlink "$TARGET_DIR/d")" = "../dotfiles/b" ]
     ln -sfn ../dotfiles/b/d "$TARGET_DIR/d"
     ln -sfn ../dotfiles/b/d/x "$TARGET_DIR/x"
     run "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -D a
-    [ "$status" -eq 1 ]
-    [[ "$output" == *"Cannot unstow: '$TARGET_DIR/x' points to"* ]]
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"~ skip $TARGET_DIR/x (not a link of a)"* ]]
+    [ "$(readlink "$TARGET_DIR/x")" = "../dotfiles/b/d/x" ]
 }
 
 @test "integration: a directory without files yields to a fold point of another package" {
@@ -3550,5 +3552,70 @@ _fold_shared() {
     run "$STOW_SH" -d "$SOURCE_DIR" -t "$TARGET_DIR" -S a c
     [ "$status" -eq 1 ]
     [[ "$output" == *"no changes made"* ]]
+    [ "$(_snapshot)" = "$before" ]
+}
+
+@test "integration: unstow skips a real directory that another package keeps" {
+    mkdir -p "$SOURCE_DIR/a" "$SOURCE_DIR/b/d" "$TARGET_DIR/d"
+    echo "a" > "$SOURCE_DIR/a/d"
+    echo "b" > "$SOURCE_DIR/b/d/f"
+    "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -S b
+
+    run "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -D a
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"~ skip $TARGET_DIR/d (not a link of a)"* ]]
+    [ "$(cat "$TARGET_DIR/d/f")" = "b" ]
+}
+
+@test "integration: unstow removes its links and keeps the paths of the user" {
+    mkdir -p "$SOURCE_DIR/pkg/app"
+    echo "p" | tee "$SOURCE_DIR"/pkg/{.file,.link,app/own,app/user} > /dev/null
+    mkdir -p "$TARGET_DIR/app"
+    "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -S pkg
+    rm "$TARGET_DIR"/{.file,.link,app/user}
+    echo "user" | tee "$TARGET_DIR"/{.file,app/user} "$TEST_DIR/other" > /dev/null
+    ln -s ../other "$TARGET_DIR/.link"
+    before="$(_snapshot)"
+
+    run "$STOW_SH" -n -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -D pkg
+    [ "$status" -eq 0 ]
+    local path
+    for path in .file .link app/user; do
+        [ "$(grep -cFx "~ skip $TARGET_DIR/$path (not a link of pkg)" <<< "$output")" -eq 1 ]
+    done
+    [ "$(_snapshot)" = "$before" ]
+
+    run "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -D pkg
+    [ "$status" -eq 0 ]
+    for path in .file .link app/user; do
+        [ "$(grep -cFx "~ skip $TARGET_DIR/$path (not a link of pkg)" <<< "$output")" -eq 1 ]
+    done
+    [ ! -L "$TARGET_DIR/app/own" ]
+    [ ! -e "$TARGET_DIR/app/own" ]
+    [ "$(cat "$TARGET_DIR/.file")" = "user" ]
+    [ "$(cat "$TARGET_DIR/app/user")" = "user" ]
+    [ "$(readlink "$TARGET_DIR/.link")" = "../other" ]
+}
+
+@test "integration: restow over a path of the user conflicts with zero changes" {
+    mkdir -p "$SOURCE_DIR/pkg/app"
+    echo "p" | tee "$SOURCE_DIR"/pkg/{app/own,app/user} > /dev/null
+    mkdir -p "$TARGET_DIR/app"
+    "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -S pkg
+    rm "$TARGET_DIR/app/user"
+    echo "user" > "$TARGET_DIR/app/user"
+    before="$(_snapshot)"
+
+    run "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -R pkg
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"Conflict: '$TARGET_DIR/app/user' already exists"* ]]
+    [[ "$output" == *"no changes made"* ]]
+    [ "$(_snapshot)" = "$before" ]
+
+    # The unstow phase skips the path, and does not count it as free.
+    run "$STOW_SH" -n -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -R pkg
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"~ skip $TARGET_DIR/app/user (not a link of pkg)"* ]]
+    [[ "$output" == *"Conflict: '$TARGET_DIR/app/user' already exists"* ]]
     [ "$(_snapshot)" = "$before" ]
 }
