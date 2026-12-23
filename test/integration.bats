@@ -3437,3 +3437,60 @@ _fold_shared() {
     [ "$status" -eq 0 ]
     [ "$(cat "$TARGET_DIR/.config/d/a" "$TARGET_DIR/.config/d/b")" = $'a\nb' ]
 }
+
+@test "integration: a target that is the fold point itself does not split" {
+    local before
+    # The auto-unfold of b/d reaches a symlink to a directory. The condition of
+    # a/d/sub fails in the second run, so that run reserves no directory for a.
+    mkdir -p "$SOURCE_DIR/a/d/sub##shell.zsh" "$SOURCE_DIR/b/d" "$SOURCE_DIR/b/o" "$TARGET_DIR/d"
+    git -C "$SOURCE_DIR" init -q
+    echo "f" > "$SOURCE_DIR/a/d/sub##shell.zsh/f"
+    echo "z" | tee "$SOURCE_DIR/b/d/z" > "$SOURCE_DIR/b/o/g"
+    ln -s ../o "$SOURCE_DIR/b/d/sub"
+    echo "user" > "$TARGET_DIR/d/user"
+    SHELL=/bin/zsh "$STOW_SH" --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -S a
+    [ -L "$TARGET_DIR/d/sub" ]
+    before="$(_snapshot)"
+
+    SHELL=/bin/bash run "$STOW_SH" --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -S b a
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"Conflict: '$TARGET_DIR/d/sub' is a fold point of another package"* ]]
+    [ "$(_snapshot)" = "$before" ]
+}
+
+@test "integration: a directory of links does not count as an unfold without an entry" {
+    local before
+    # The unfold of a leaves nothing at d, b puts its links there, and c needs a
+    # file there.
+    mkdir -p "$SOURCE_DIR/a/d" "$SOURCE_DIR/b/d" "$SOURCE_DIR/c"
+    echo "a" > "$SOURCE_DIR/a/d/x"
+    echo "b" > "$SOURCE_DIR/b/d/y##extension"
+    echo "c" > "$SOURCE_DIR/c/d"
+    "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -S a
+    mv "$SOURCE_DIR/a/d/x" "$SOURCE_DIR/a/d/x##no"
+    before="$(_snapshot)"
+
+    run "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -S a b c
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"no changes made"* ]]
+    [ "$(_snapshot)" = "$before" ]
+}
+
+@test "integration: a split without an entry leaves the path to the other package" {
+    local names
+    mkdir -p "$SOURCE_DIR/a/d" "$SOURCE_DIR/b/d"
+    echo "a" > "$SOURCE_DIR/a/d/x"
+    echo "b" > "$SOURCE_DIR/b/d/y"
+
+    for names in "b a" "a b"; do
+        rm -rf "$TARGET_DIR"
+        mkdir "$TARGET_DIR"
+        "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -S a
+        mv "$SOURCE_DIR/a/d/x" "$SOURCE_DIR/a/d/x##no"
+        # shellcheck disable=SC2086
+        run "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -S $names
+        mv "$SOURCE_DIR/a/d/x##no" "$SOURCE_DIR/a/d/x"
+        [ "$status" -eq 0 ]
+        [ "$(readlink "$TARGET_DIR/d")" = "../dotfiles/b/d" ]
+    done
+}
