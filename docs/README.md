@@ -1,15 +1,15 @@
 # stow.sh documentation
 
-The [project README](../README.md) covers install and the first commands. These
-pages hold the detail.
+The [project README](../README.md) tells you how to install stow.sh and gives
+the first commands. These pages give the details.
 
-| Page | What it covers |
-|------|----------------|
-| [Usage](usage.md) | Every option, packages and actions, report symbols, conflicts |
-| [Ignoring files](ignoring.md) | `.stowignore`, git-aware filtering, `-i` and `-I` |
-| [Conditional dotfiles](conditions.md) | `##` annotations, built-in and custom conditions |
-| [Dotfiles mode](dotfiles.md) | `--dotfiles`: keep `dot-foo` in the repo, link it as `.foo` |
-| [Directory folding](folding.md) | Folding, XDG barriers, auto-unfold, shared directories, stale fold points |
-| [Compared to GNU Stow](gnu-stow.md) | What matches, what is extra, what is missing |
+| Page | Contents |
+|------|----------|
+| [Usage](usage.md) | The options, packages and actions, the report lines, conflicts |
+| [Ignoring files](ignoring.md) | `.stowignore`, the git filter, `-i` and `-I` |
+| [Conditional dotfiles](conditions.md) | `##` annotations, the built-in conditions, your own conditions |
+| [Dotfiles mode](dotfiles.md) | `--dotfiles`: keep `dot-foo` in the repository, link it as `.foo` |
+| [Directory folding](folding.md) | Fold points, XDG barriers, auto-unfold, shared directories, stale fold points |
+| [Compared to GNU Stow](gnu-stow.md) | What is the same, what is added, what is not there |
 
-For development, see [CONTRIBUTING.md](../CONTRIBUTING.md).
+If you want to change stow.sh, read [CONTRIBUTING.md](../CONTRIBUTING.md).
