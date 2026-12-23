@@ -549,6 +549,10 @@ a command substitution forks.
    recognised only in a run that names it. A later `-S b` or `-D b` that meets a
    link of it aborts with zero changes, as for a symlink of the user, and
    `--force` replaces the link. Name both packages in one run.
+4. **Below a symlink of the user, the package order counts**: with a fold point
+   of `a` at `~/.config/d` and `~/.config → /elsewhere`, `-S a b` shares the
+   directory and `-S b a` aborts with zero changes. `-R a -S b` works in each
+   order.
 
 ## Development Guidelines
 
