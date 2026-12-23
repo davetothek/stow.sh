@@ -3408,25 +3408,33 @@ _fold_shared() {
     done
 }
 
-@test "integration: a fold point below a symlink of the user does not split" {
-    local name before
-    mkdir -p "$SOURCE_DIR/a/.config/d" "$SOURCE_DIR/b/.config/d" "$TEST_DIR/ext"
+@test "integration: a fold point below a symlink of the user splits in each order" {
+    local name names before
+    mkdir -p "$SOURCE_DIR/a/.config/d" "$SOURCE_DIR/b/.config/d"
     for name in a b; do echo "$name" > "$SOURCE_DIR/$name/.config/d/$name"; done
-    ln -s ../ext "$TARGET_DIR/.config"
     export XDG_CONFIG_HOME="$TARGET_DIR/.config"
-    "$STOW_SH" -G -d "$SOURCE_DIR" -t "$TARGET_DIR" -S a
-    [ -L "$TEST_DIR/ext/d" ]
-    before="$(_snapshot)"
 
-    run "$STOW_SH" -G -d "$SOURCE_DIR" -t "$TARGET_DIR" -S b
-    [ "$status" -eq 1 ]
-    [[ "$output" == *"restow that package in the same run (-R)"* ]]
-    [ "$(_snapshot)" = "$before" ]
+    # The directory lies at another depth than the symlink.
+    for names in "-S b" "-S a b" "-S b a" "-S b -R a" "-R b a"; do
+        rm -rf "$TARGET_DIR" "$TEST_DIR/ext"
+        mkdir -p "$TARGET_DIR" "$TEST_DIR/ext/deep"
+        ln -s ../ext/deep "$TARGET_DIR/.config"
+        "$STOW_SH" -G -d "$SOURCE_DIR" -t "$TARGET_DIR" -S a
+        [ -L "$TEST_DIR/ext/deep/d" ]
+        before="$(_snapshot)"
 
-    # The remedy works.
-    run "$STOW_SH" -G -d "$SOURCE_DIR" -t "$TARGET_DIR" -S b -R a
-    [ "$status" -eq 0 ]
-    [ "$(cat "$TARGET_DIR/.config/d/a" "$TARGET_DIR/.config/d/b")" = $'a\nb' ]
+        # shellcheck disable=SC2086
+        run "$STOW_SH" -n -G -d "$SOURCE_DIR" -t "$TARGET_DIR" $names
+        [ "$status" -eq 0 ]
+        [ "$(_snapshot)" = "$before" ]
+        # shellcheck disable=SC2086
+        run "$STOW_SH" -G -d "$SOURCE_DIR" -t "$TARGET_DIR" $names
+        [ "$status" -eq 0 ]
+        [ "$(readlink "$TARGET_DIR/.config")" = "../ext/deep" ]
+        [ "$(readlink "$TEST_DIR/ext/deep/d/a")" = "../../../dotfiles/a/.config/d/a" ]
+        [ "$(readlink "$TEST_DIR/ext/deep/d/b")" = "../../../dotfiles/b/.config/d/b" ]
+        [ "$(cat "$TARGET_DIR/.config/d/a" "$TARGET_DIR/.config/d/b")" = $'a\nb' ]
+    done
 }
 
 @test "integration: a target that is the fold point itself does not split" {
@@ -3909,5 +3917,91 @@ _fold_shared() {
     run "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -S a b
     [ "$status" -eq 1 ]
     [[ "$output" == *"Conflict: '$TARGET_DIR/d'"* ]]
+    [ "$(_snapshot)" = "$before" ]
+}
+
+# ============================================================
+# Fold points below a symlink of the user
+# ============================================================
+
+@test "integration: a split below a user symlink keeps what the package serves" {
+    local before flag
+    export XDG_CONFIG_HOME="$TARGET_DIR/.config"
+    mkdir -p "$SOURCE_DIR/a/.config/d" "$SOURCE_DIR/b/.config/d" "$TEST_DIR/ext"
+    touch "$SOURCE_DIR/a/.config/d/"{a,x} "$SOURCE_DIR/b/.config/d/b"
+    ln -s ../ext "$TARGET_DIR/.config"
+    "$STOW_SH" -G -d "$SOURCE_DIR" -t "$TARGET_DIR" -S a
+    [ -L "$TEST_DIR/ext/d" ]
+    echo "x" > "$SOURCE_DIR/a/.stowignore"
+    before="$(_snapshot)"
+
+    for flag in "" --force --adopt; do
+        run "$STOW_SH" -G ${flag:+"$flag"} -d "$SOURCE_DIR" -t "$TARGET_DIR" -S b
+        [ "$status" -eq 1 ]
+        [[ "$output" == *"stow that package in the same run to share the directory"* ]]
+        [ "$(_snapshot)" = "$before" ]
+    done
+}
+
+@test "integration: a tracked symlink below a user symlink keeps a working link" {
+    local names
+    export XDG_CONFIG_HOME="$TARGET_DIR/.config"
+    mkdir -p "$SOURCE_DIR/a/.config/d" "$SOURCE_DIR/b/.config/d"
+    git -C "$SOURCE_DIR" init -q
+    echo "a" > "$SOURCE_DIR/a/.config/d/f"
+    echo "b" > "$SOURCE_DIR/b/.config/d/b"
+    ln -s f "$SOURCE_DIR/a/.config/d/lnk"
+    git -C "$SOURCE_DIR" add -A
+
+    for names in "a b" "b a"; do
+        rm -rf "$TARGET_DIR" "$TEST_DIR/ext"
+        mkdir -p "$TARGET_DIR" "$TEST_DIR/ext/deep"
+        ln -s ../ext/deep "$TARGET_DIR/.config"
+        "$STOW_SH" -d "$SOURCE_DIR" -t "$TARGET_DIR" -S a
+        [ -L "$TEST_DIR/ext/deep/d" ]
+        # shellcheck disable=SC2086
+        run "$STOW_SH" -d "$SOURCE_DIR" -t "$TARGET_DIR" -S $names
+        [ "$status" -eq 0 ]
+        [ "$(readlink "$TARGET_DIR/.config/d/lnk")" = "../../../dotfiles/a/.config/d/lnk" ]
+        [ "$(cat "$TARGET_DIR/.config/d/lnk")" = "a" ]
+        [ "$(cat "$TARGET_DIR/.config/d/b")" = "b" ]
+    done
+}
+
+@test "integration: a fold point with two paths through a user symlink splits in each order" {
+    local names name
+    export XDG_CONFIG_HOME="$TARGET_DIR/.config"
+    mkdir -p "$SOURCE_DIR/a/.config/d" "$SOURCE_DIR/b/.config/d" "$SOURCE_DIR/c/cfg/d"
+    echo "a" > "$SOURCE_DIR/a/.config/d/a"
+    echo "b" > "$SOURCE_DIR/b/.config/d/b"
+    echo "c" > "$SOURCE_DIR/c/cfg/d/c"
+
+    for names in "b c" "c b" "a b c" "c b a"; do
+        rm -rf "$TARGET_DIR"
+        mkdir -p "$TARGET_DIR/cfg"
+        ln -s cfg "$TARGET_DIR/.config"
+        "$STOW_SH" -G -d "$SOURCE_DIR" -t "$TARGET_DIR" -S a
+        [ -L "$TARGET_DIR/cfg/d" ]
+        # shellcheck disable=SC2086
+        run "$STOW_SH" -G --no-folding -d "$SOURCE_DIR" -t "$TARGET_DIR" -S $names
+        echo "$names: $output"
+        [ "$status" -eq 0 ]
+        for name in a b c; do [ "$(cat "$TARGET_DIR/cfg/d/$name")" = "$name" ]; done
+    done
+}
+
+@test "integration: a fold point inside another package does not split" {
+    local before
+    # The user links ~/.config to a directory of package c, which holds a link
+    # that has the form of a fold point of package a.
+    mkdir -p "$SOURCE_DIR/a/.config/d" "$SOURCE_DIR/b/.config/d" "$SOURCE_DIR/c/x"
+    touch "$SOURCE_DIR/a/.config/d/a" "$SOURCE_DIR/b/.config/d/b"
+    ln -s ../../a/.config/d "$SOURCE_DIR/c/x/d"
+    ln -s "$SOURCE_DIR/c/x" "$TARGET_DIR/.config"
+    before="$(_snapshot)"
+
+    run "$STOW_SH" -G --no-xdg --no-folding -d "$SOURCE_DIR" -t "$TARGET_DIR" -S b
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"Conflict: '$TARGET_DIR/.config/d' is a fold point"* ]]
     [ "$(_snapshot)" = "$before" ]
 }

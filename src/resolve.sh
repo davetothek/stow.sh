@@ -59,6 +59,23 @@ stow_sh::__link_rel() {
     _stow_sh_link_rel="$_stow_sh_dtrans"
 }
 
+# Read the NUL-terminated paths that a command prints into the named array.
+#
+# An empty record after the paths shows that the command succeeded. No path is
+# empty. bash 5.2 can lose the exit status of a process substitution, so
+# `wait "$!"` is not reliable here.
+#
+# Usage: stow_sh::__read_paths array_name command [args ...]
+# Returns: 0 if the command succeeded, 1 otherwise
+stow_sh::__read_paths() {
+    local -n _paths_out="$1"
+    shift
+    mapfile -d '' -t _paths_out < <("$@" && printf '\0')
+    local -i last=$((${#_paths_out[@]} - 1))
+    [[ $last -ge 0 && -z "${_paths_out[last]}" ]] || return 1
+    _paths_out=("${_paths_out[@]:0:last}")
+}
+
 # Output the candidates of a package, relative to the package root.
 #
 # Usage: stow_sh::resolve_candidates pkg_dir
@@ -75,8 +92,7 @@ stow_sh::resolve_candidates() {
     # Scan
     stow_sh::log debug 2 "Scanning package: '$pkg_dir'"
     local -a pkg_entries
-    mapfile -d '' -t pkg_entries < <(stow_sh::scan_package "$pkg_dir")
-    wait "$!" || return 1
+    stow_sh::__read_paths pkg_entries stow_sh::scan_package "$pkg_dir" || return 1
     if [[ ${#pkg_entries[@]} -eq 0 ]]; then
         stow_sh::log debug 1 "No entries found in package '$pkg_dir'"
         return 0
@@ -136,8 +152,7 @@ stow_sh::__candidates_into() {
     if [[ -z "${_stow_sh_resolve_cache[$key]+set}" ]]; then
         [[ -z "${_stow_sh_resolve_failed[$2]+set}" ]] || return 1
         local -a _resolved_list=()
-        mapfile -d '' -t _resolved_list < <(stow_sh::resolve_candidates "$2")
-        if ! wait "$!"; then
+        if ! stow_sh::__read_paths _resolved_list stow_sh::resolve_candidates "$2"; then
             _stow_sh_resolve_failed["$2"]=1
             return 1
         fi
@@ -236,9 +251,8 @@ stow_sh::__targets_into() {
             stow_sh::log debug 2 "Resolving fold targets..."
             stow_sh::__find_shared_dirs "$pkg_dir" "${_resolve_list[@]}"
             local -a _folded_list=()
-            mapfile -d '' -t _folded_list < <(stow_sh::fold_targets "${_stow_sh_barrier_flags[@]}" \
-                "${_stow_sh_shared_dirs[@]/#/--barrier=}" "$pkg_dir" -- "${_resolve_list[@]}")
-            wait "$!" || return 1
+            stow_sh::__read_paths _folded_list stow_sh::fold_targets "${_stow_sh_barrier_flags[@]}" \
+                "${_stow_sh_shared_dirs[@]/#/--barrier=}" "$pkg_dir" -- "${_resolve_list[@]}" || return 1
             stow_sh::__new_result "$key"
             local -n _targets_new="$_stow_sh_result_name"
             _targets_new=("${_folded_list[@]}")

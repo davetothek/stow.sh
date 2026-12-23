@@ -64,6 +64,9 @@ $ stow.sh -S extra
 + ~/.config/app/extra.conf -> ../../dotfiles/extra/.config/app/extra.conf
 ```
 
+The split is also correct below a symlink of yours, such as
+`~/.config -> /elsewhere`. stow.sh keeps your symlink.
+
 These are conflicts:
 
 - The two packages contain the same file.
