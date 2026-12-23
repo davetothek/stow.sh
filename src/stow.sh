@@ -827,6 +827,11 @@ stow_sh::__drop_empty_unfolds() {
 # Find the package that a fold point or a file link belongs to. A symlink of the
 # user into a package maps to another link path, and is no link of the package.
 #
+# A package can lie at any depth of the source directory. An annotation and
+# --dotfiles change a name, not the number of names, so the length of the link
+# path gives the one directory that can be the package. A directory below a
+# package of the run is content of that package, not a package of its own.
+#
 # Usage: stow_sh::__find_fold_package source_dir fold_link target_dir
 #   source_dir — canonical path that the link points to
 # Sets: _stow_sh_fold_package
@@ -834,8 +839,6 @@ stow_sh::__drop_empty_unfolds() {
 stow_sh::__find_fold_package() {
     stow_sh::__is_in_source "$1" "$3" || return 1
 
-    # A package of the run can lie deeper in the source directory. Any other
-    # package is an entry of it.
     local first="${1#"$_stow_sh_source"/}" package
     # shellcheck disable=SC2154  # package lists, set by args.sh
     for package in "${_stow_sh_stow_packages[@]}" "${_stow_sh_restow_targets[@]}" \
@@ -845,7 +848,19 @@ stow_sh::__find_fold_package() {
             return 0
         fi
     done
-    return 1
+
+    local nested="${1%/*}" rest="${2#"${3%/}"/}"
+    while [[ "$rest" == */* ]]; do
+        nested="${nested%/*}"
+        rest="${rest#*/}"
+    done
+    [[ "$nested" != "$_stow_sh_source" ]] && stow_sh::__is_in_source "$nested" "$3" || return 1
+    for package in "${_stow_sh_stow_packages[@]}" "${_stow_sh_restow_targets[@]}" \
+        "${_stow_sh_unstow_targets[@]}"; do
+        stow_sh::__is_within "$nested" "$package" && return 1
+    done
+    stow_sh::__is_own_link "$1" "$2" "$nested" "$3" || return 1
+    _stow_sh_fold_package="$nested"
 }
 
 # Split a fold point of another package, so that this package can link into the

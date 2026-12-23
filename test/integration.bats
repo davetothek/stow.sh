@@ -3819,3 +3819,95 @@ _fold_shared() {
         done
     done
 }
+
+# ============================================================
+# Packages below the first level of the source directory
+# ============================================================
+
+@test "integration: a later run shares a directory with a nested package" {
+    local a="$SOURCE_DIR/sub/deep/a" flags force
+    for flags in "" --dotfiles; do
+        for force in "" --force; do
+            rm -rf "$SOURCE_DIR" "$TARGET_DIR"
+            mkdir -p "$a/dot-x##!no/d" "$SOURCE_DIR/b/dot-x/d" "$TARGET_DIR"
+            echo "a" > "$a/dot-x##!no/d/a"
+            echo "b" > "$SOURCE_DIR/b/dot-x/d/b"
+            local -a base=("$STOW_SH" -G --no-xdg ${flags:+"$flags"} -d "$SOURCE_DIR" -t "$TARGET_DIR")
+            local x="$TARGET_DIR/dot-x"
+            [[ -z "$flags" ]] || x="$TARGET_DIR/.x"
+            "${base[@]}" -S sub/deep/a
+            [ -L "$x" ]
+
+            run "${base[@]}" ${force:+"$force"} -S b
+            echo "$output"
+            [ "$status" -eq 0 ]
+            [[ "$output" == *"unfold $x (shared fold point)"* ]]
+            [ "$(cat "$x/d/a")" = "a" ]
+            [ "$(cat "$x/d/b")" = "b" ]
+
+            # Each package comes off alone.
+            run "${base[@]}" -D b
+            [ "$status" -eq 0 ]
+            [ "$(cat "$x/d/a")" = "a" ]
+            run "${base[@]}" -D sub/deep/a
+            [ "$status" -eq 0 ]
+            [ -z "$(ls -A "$TARGET_DIR")" ]
+        done
+    done
+}
+
+@test "integration: a nested package that is not neutral keeps its fold point" {
+    mkdir -p "$SOURCE_DIR/sub/a/d" "$SOURCE_DIR/b/d"
+    touch "$SOURCE_DIR/sub/a/d/"{f,x} "$SOURCE_DIR/b/d/b"
+    "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -S sub/a
+    echo "x" > "$SOURCE_DIR/sub/a/.stowignore"
+    before="$(_snapshot)"
+
+    local flag
+    for flag in "" --force --adopt; do
+        run "$STOW_SH" -G --no-xdg ${flag:+"$flag"} -d "$SOURCE_DIR" -t "$TARGET_DIR" -S b
+        [ "$status" -eq 1 ]
+        [[ "$output" == *"is a fold point of another package"*"stow that package in the same run"* ]]
+        [ "$(_snapshot)" = "$before" ]
+    done
+}
+
+@test "integration: a file of a nested package conflicts and stays on unstow" {
+    mkdir -p "$SOURCE_DIR/sub/a" "$SOURCE_DIR/b"
+    echo "a" > "$SOURCE_DIR/sub/a/rc"
+    echo "b" > "$SOURCE_DIR/b/rc"
+    "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -S sub/a
+    before="$(_snapshot)"
+
+    run "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -S b
+    [ "$status" -eq 1 ]
+    [ "$(_snapshot)" = "$before" ]
+
+    run "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -D b
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"~ skip $TARGET_DIR/rc (not a link of b)"* ]]
+    [ "$(_snapshot)" = "$before" ]
+}
+
+@test "integration: a user symlink into the source stays a user symlink" {
+    mkdir -p "$SOURCE_DIR/a/sub/x/d" "$SOURCE_DIR/b/d" "$SOURCE_DIR/b/e"
+    touch "$SOURCE_DIR/a/sub/x/d/f" "$SOURCE_DIR/b/d/b" "$SOURCE_DIR/b/e/b"
+    # Neither maps to its own link path in any directory of the source.
+    ln -s "$SOURCE_DIR/a/sub/x" "$TARGET_DIR/d"
+    ln -s "$SOURCE_DIR/a" "$TARGET_DIR/e"
+    before="$(_snapshot)"
+    run "$STOW_SH" -G --no-xdg --force -d "$SOURCE_DIR" -t "$TARGET_DIR" --no-folding -S b
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"Conflict: '$TARGET_DIR/d' is a fold point"* ]]
+    [[ "$output" == *"Conflict: '$TARGET_DIR/e' is a fold point"* ]]
+    [ "$(_snapshot)" = "$before" ]
+
+    # It maps in the subdirectory a/sub/x, which is content of a package of the run.
+    rm "$TARGET_DIR"/{d,e}
+    ln -s "$SOURCE_DIR/a/sub/x/d" "$TARGET_DIR/d"
+    before="$(_snapshot)"
+    run "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -S a b
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"Conflict: '$TARGET_DIR/d'"* ]]
+    [ "$(_snapshot)" = "$before" ]
+}

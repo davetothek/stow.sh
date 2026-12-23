@@ -50,8 +50,12 @@ Output:
 
 ## Packages
 
-A package is a directory at the top level of the source directory. You stow
-and unstow each package independently.
+A package is a directory in the source directory. You stow and unstow each
+package independently.
+
+Usually, a package is at the top level of the source directory. You can also
+name a directory at a deeper level: `stow.sh tools/vim`. If you give no package,
+stow.sh finds only the packages at the top level.
 
 If the source directory has no subdirectories, the source directory is the
 package.
