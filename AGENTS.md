@@ -471,7 +471,8 @@ again. The split:
    other package through `__link_targets`
 
 The current package can hold a directory without a regular file where the other
-package has one with files. `__create_link` skips it, as the scan does.
+package has one with files, or its fold point. `__create_link` skips it, as the
+scan does.
 
 All links of a split are claims, so the pre-flight predicts them and finds a name
 clash between the packages. `--force` and `--adopt` do not change a split.

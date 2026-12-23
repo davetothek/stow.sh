@@ -1470,7 +1470,8 @@ stow_sh::__create_link() {
     fi
 
     # A directory without a regular file is no target of its package. The
-    # auto-unfold links it where the path is free, and it yields to a claim.
+    # auto-unfold links it where the path is free, and it yields to a claim, and
+    # to a fold point of another package below.
     if [[ -d "$source_path" && "${_stow_sh_claims[$link_path]:-$source_path}" != "$source_path" ]] \
         && ! stow_sh::__dir_has_files "$source_path"; then
         stow_sh::log debug 1 "Skipping '$source_path' — no files, and '$link_path' has another source"
@@ -1551,6 +1552,10 @@ stow_sh::__create_link() {
         3)
             # The links of the other package go below this path.
             stow_sh::__release_claim "$link_path" "$target_dir"
+            if ! stow_sh::__dir_has_files "$source_path"; then
+                stow_sh::log debug 1 "Skipping '$source_path' — no files, and '$link_path' has another source"
+                return 0
+            fi
             stow_sh::__split_and_link "$@"
             return
             ;;

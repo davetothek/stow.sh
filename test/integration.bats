@@ -3283,3 +3283,25 @@ _fold_shared() {
     [ "$status" -eq 1 ]
     [[ "$output" == *"Cannot unstow: '$TARGET_DIR/x' points to"* ]]
 }
+
+@test "integration: a directory without files yields to a fold point of another package" {
+    local names
+    mkdir -p "$SOURCE_DIR/a/d/links" "$SOURCE_DIR/b/d/links"
+    echo "f" > "$SOURCE_DIR/a/d/links/f"
+    echo "q" > "$SOURCE_DIR/a/d/q"
+    echo "z" > "$SOURCE_DIR/b/d/z"
+    ln -s ../z "$SOURCE_DIR/b/d/links/l"
+
+    # The two packages in one run, and in two.
+    for names in "a b" "a"; do
+        rm -rf "$TARGET_DIR"
+        mkdir -p "$TARGET_DIR/d"
+        echo "user" > "$TARGET_DIR/d/user"
+        # shellcheck disable=SC2086
+        "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -S $names
+        run "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -S b
+        [ "$status" -eq 0 ]
+        [ "$(cat "$TARGET_DIR/d/links/f" "$TARGET_DIR/d/q" "$TARGET_DIR/d/z")" = $'f\nq\nz' ]
+    done
+    [ "$(readlink "$TARGET_DIR/d/links")" = "../../dotfiles/a/d/links" ]
+}
