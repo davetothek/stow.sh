@@ -86,11 +86,11 @@ stow.sh/
 │   ├── dotfiles.bats        # Tests for dotfiles.sh: dot- ↔ . translation (12 tests)
 │   ├── filter.bats          # Tests for filter.sh (44 tests)
 │   ├── fold.bats            # Tests for fold.sh: folding, barriers, exclusions (38 tests)
-│   ├── integration.bats     # End-to-end tests via bin/stow.sh, incl. atomicity + dotfiles (179 tests)
+│   ├── integration.bats     # End-to-end tests via bin/stow.sh, incl. atomicity + dotfiles (193 tests)
 │   ├── path.bats            # Tests for path.sh: path and directory helpers (19 tests)
 │   ├── scan.bats            # Tests for scan.sh (9 tests)
 │   ├── stow.bats            # Tests for stow.sh: stow/unstow operations (83 tests)
-│   ├── xdg.bats             # Tests for xdg.sh: XDG barrier computation (10 tests)
+│   ├── xdg.bats             # Tests for xdg.sh: XDG barrier computation (11 tests)
 │   └── fixtures/
 │       └── paths.bats       # Fixture: realistic dotfile path list (unused)
 ├── scripts/
@@ -538,6 +538,15 @@ a command substitution forks.
 ### Low
 
 1. **No file names with a newline**: a package that holds one is an error.
+2. **`-D a -R b` can conflict where `-D a -S b` does not**: the restows run
+   before the unstows, so `b` meets a fold point of `a` that is still there. If
+   the split would hide something in it, the run aborts with zero changes. Use
+   `-S b` beside `-D a`. An unstow that runs first is no solution: `-R p -D p`
+   would leave `p` stowed.
+3. **A package below the first level of the source directory** (`-S sub/a`) is
+   recognised only in a run that names it. A later `-S b` or `-D b` that meets a
+   link of it aborts with zero changes, as for a symlink of the user, and
+   `--force` replaces the link. Name both packages in one run.
 
 ## Development Guidelines
 
@@ -589,17 +598,17 @@ chore: bump version to 0.9.0
 - **Framework**: [bats-core](https://github.com/bats-core/bats-core)
 - **Run tests**: `make test` or `bats --verbose-run test/`
 - **Test location**: `test/*.bats`, fixtures in `test/fixtures/`
-- **Current coverage** (530 tests, all passing):
+- **Current coverage** (545 tests, all passing):
   - `args.bats` — CLI argument parsing, short-flag expansion, path setup, getters, action flags, `-S`/`-D`/`-R` auto-discovery, option values, `--dry-run` alias, mutual exclusion checks, target overlap, evict flags (80)
   - `conditions.bats` — annotation parsing, path sanitization, condition evaluation, os and os-like names, plugins, directory propagation (56)
   - `dotfiles.bats` — `dot-` name translation in both directions (12)
   - `filter.bats` — git-aware (incl. names git quotes), regex, glob filtering, stowignore matching (44)
   - `fold.bats` — directory folding with annotation taint, XDG barriers, filesystem completeness, exclusion awareness, empty candidate list (38)
-  - `integration.bats` — end-to-end via `bin/stow.sh`: stow, unstow, restow, folding, XDG barriers, annotations, force, adopt, dry-run, ignore patterns, error cases, idempotency, self-stow, symlinked cwd, directory condition propagation, auto-unfold, stale fold points, `.stowignore`, report output, `-S`/`-D`/`-R` auto-discovery, ancestor fold point detection, packages with no surviving candidate, the tracked-file evict guard, --no-evict, fully ignored fold sweep, mutual exclusion checks, claims and cross-package conflicts, symlinked packages, source-directory and permission refusals (179)
+  - `integration.bats` — end-to-end via `bin/stow.sh`: stow, unstow, restow, folding, XDG barriers, annotations, force, adopt, dry-run, ignore patterns, error cases, idempotency, self-stow, symlinked cwd, directory condition propagation, auto-unfold, stale fold points, `.stowignore`, report output, `-S`/`-D`/`-R` auto-discovery, ancestor fold point detection, packages with no surviving candidate, the tracked-file evict guard, --no-evict, fully ignored fold sweep, mutual exclusion checks, claims and cross-package conflicts, symlinked packages, source-directory and split conflicts, permission refusals (193)
   - `path.bats` — parent, relative path, containment, ancestor sets, directory listing and emptiness (19)
   - `scan.bats` — recursive scanning, dotfiles, annotated filenames, spaces, newline rejection (9)
   - `stow.bats` — stow/unstow operations: symlinks, annotations, conflicts, force, adopt, dry-run, auto-unfold, ancestor fold point detection, stale fold points and eviction, the sweep for fully filtered folds, the tracked-file evict guard, --no-evict, non-git packages, failed commands (83)
-  - `xdg.bats` — XDG barrier computation from environment variables (10)
+  - `xdg.bats` — XDG barrier computation from environment variables (11)
 
 ### When Making Changes
 
