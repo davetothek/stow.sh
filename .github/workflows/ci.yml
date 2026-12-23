@@ -17,10 +17,8 @@ concurrency:
 permissions:
   contents: read
 
-# No job installs packages through apt. A wedged apt on the runner held
-# install steps until the six-hour limit. The runner image ships
-# shellcheck, and bats installs from a github.com clone — the one host a
-# runner can always reach. The timeouts bound any residual hang.
+# Tool setup lives in .github/actions/setup-tools, and the lint and test
+# definitions live in the Makefile. The timeouts bound any hang.
 jobs:
   lint:
     runs-on: ubuntu-latest
@@ -29,10 +27,14 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Run shellcheck
+      - name: Set up tools
+        uses: ./.github/actions/setup-tools
+        timeout-minutes: 4
+
+      - name: Lint
         run: |
           shellcheck --version
-          shellcheck src/*.sh bin/*.sh conditions.d/*.sh
+          make lint
 
   test:
     runs-on: ubuntu-latest
@@ -41,16 +43,13 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Install bats
+      - name: Set up tools
+        uses: ./.github/actions/setup-tools
         timeout-minutes: 4
-        run: |
-          git clone --depth 1 --branch v1.11.0 https://github.com/bats-core/bats-core.git /tmp/bats-core
-          sudo /tmp/bats-core/install.sh /usr/local
-          bats --version
 
-      - name: Run tests
+      - name: Test
         run: |
           # filter/integration tests create throwaway git repos
           git config --global user.email "ci@stow.sh"
           git config --global user.name "CI"
-          bats --verbose-run test/
+          make test

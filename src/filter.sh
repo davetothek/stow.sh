@@ -5,7 +5,7 @@
 
 # filter.sh — path filtering engine
 #
-# Filters candidate paths through up to four layers:
+# Filters candidate paths through up to four layers, in this order:
 #   1. Stowignore: patterns from .stowignore file(s) in the package
 #   2. Git-aware: batch git check-ignore via --stdin (single fork). Also
 #      excludes git's own bookkeeping — .git/ and the root .gitignore.
@@ -17,16 +17,12 @@
 # Depends on: log.sh, args.sh (state variables _stow_sh_ignore,
 #             _stow_sh_ignore_glob, _stow_sh_git_mode)
 
-shopt -s globstar extglob 2> /dev/null  # enable ** and extglob support
+shopt -s globstar extglob 2> /dev/null # enable ** and extglob support
 
-# Guard against re-declaration when sourced after args.sh
-if ! declare -p _stow_sh_ignore 2> /dev/null | grep -q 'declare \-a'; then
-    declare -a _stow_sh_ignore=()
-fi
-
-if ! declare -p _stow_sh_ignore_glob 2> /dev/null | grep -q 'declare \-a'; then
-    declare -a _stow_sh_ignore_glob=()
-fi
+# The -i/-I pattern arrays belong to args.sh; default them for standalone use.
+# A plain assignment keeps them global when a function sources this file.
+[[ -v _stow_sh_ignore ]] || _stow_sh_ignore=()
+[[ -v _stow_sh_ignore_glob ]] || _stow_sh_ignore_glob=()
 
 : "${_stow_sh_git_mode:=false}"
 
@@ -40,7 +36,8 @@ declare -a _stow_sh_stowignore_glob=()
 # starting with # are skipped. The .stowignore file itself is always
 # excluded from stow.
 #
-# Can be called multiple times (e.g. per-package) — patterns accumulate.
+# Appends to the loaded patterns. Call stow_sh::reset_stowignore first to hold
+# the patterns of a single package.
 #
 # Usage: stow_sh::load_stowignore /path/to/.stowignore
 stow_sh::load_stowignore() {
@@ -71,158 +68,68 @@ stow_sh::reset_stowignore() {
 #
 # Also always excludes .stowignore itself.
 #
-# Matching rules:
-#   - Pattern is checked against the full relative path, the basename,
-#     and every ancestor directory segment. This means a pattern like
-#     ".github" excludes ".github/CODEOWNERS" because the ancestor
-#     directory ".github" matches.
+# Matching rules: a pattern is checked against the path and every ancestor
+# directory, so ".github" excludes ".github/CODEOWNERS" and "src/lib" excludes
+# "src/lib/foo.sh". The shape of the pattern decides what it can match:
+#   - Leading '/' and no other '/' (/AGENTS.md, /*.md, /build): anchored to
+#     the package root (like .gitignore), so it matches only the root-level
+#     entry — a root file, or the first directory of the path.
+#   - Any other '/' (src/lib, /src/lib): anchored to the package root, matched
+#     against the full relative path and ancestor paths.
+#   - No '/' (Makefile, *.bak): matches anywhere — full paths and basenames.
 #
 # Usage: stow_sh::match_stowignore path
 # Returns: 0 if matched (should ignore), 1 otherwise
 stow_sh::match_stowignore() {
     local path="$1"
-    local basename="${path##*/}"
 
     # Always exclude the .stowignore file itself
-    if [[ "$basename" == ".stowignore" ]]; then
+    if [[ "${path##*/}" == ".stowignore" ]]; then
         return 0
     fi
 
-    local pattern anchored
-    # SC2053: the unquoted right-hand sides below are intentional — stowignore
-    # entries are globs and must be matched as patterns, not literals.
-    # shellcheck disable=SC2053
+    local pattern shape candidate
     for pattern in "${_stow_sh_stowignore_glob[@]}"; do
-        # Leading '/' anchors to package root (like .gitignore): strip it
-        # and force path-only matching even if no '/' remains.
         if [[ "$pattern" == /* ]]; then
-            anchored="${pattern#/}"
-            if [[ "$anchored" == */* ]]; then
-                # Has path separators after stripping: match like other anchored patterns
-                if [[ "$path" == $anchored ]]; then
-                    return 0
-                fi
-                # Check ancestor dirs so "/src/lib" excludes "src/lib/foo.sh"
-                local dir="${path%/*}"
-                while [[ "$dir" != "$path" && -n "$dir" ]]; do
-                    if [[ "$dir" == $anchored ]]; then
-                        return 0
-                    fi
-                    [[ "$dir" == */* ]] || break
-                    dir="${dir%/*}"
-                done
-            else
-                # No path separators (e.g. /AGENTS.md, /*.md): only match
-                # root-level files (basename only, path must have no '/')
-                if [[ "$path" != */* && "$basename" == $anchored ]]; then
-                    return 0
-                fi
-                # Check if this matches the first ancestor segment so
-                # "/build" excludes "build/foo.sh"
-                local dir="${path%/*}"
-                if [[ "$dir" != "$path" && -n "$dir" && "$dir" != */* && "$dir" == $anchored ]]; then
-                    return 0
-                fi
-            fi
-            continue
+            pattern="${pattern#/}"
+            shape=root
+            [[ "$pattern" == */* ]] && shape=path
+        elif [[ "$pattern" == */* ]]; then
+            shape=path
+        else
+            shape=name
         fi
-        # Patterns containing '/' are path-anchored: only match against the
-        # full relative path from the package root (like .gitignore).
-        if [[ "$pattern" == */* ]]; then
-            if [[ "$path" == $pattern ]]; then
-                return 0
-            fi
-            # Also check if the pattern matches an ancestor directory path
-            # so that "src/lib" excludes "src/lib/foo.sh".
-            local dir="${path%/*}"
-            while [[ "$dir" != "$path" && -n "$dir" ]]; do
-                if [[ "$dir" == $pattern ]]; then
-                    return 0
-                fi
-                [[ "$dir" == */* ]] || break
-                dir="${dir%/*}"
-            done
-            continue
-        fi
-        # Unanchored patterns: match against full path, basename, and ancestors.
-        if [[ "$path" == $pattern || "$basename" == $pattern ]]; then
-            return 0
-        fi
-        # Match against each ancestor directory segment.
-        # For "a/b/c.txt" we check "a/b" then "a".
-        local dir="${path%/*}"
-        while [[ "$dir" != "$path" && -n "$dir" ]]; do
-            local dirname="${dir##*/}"
-            if [[ "$dir" == $pattern || "$dirname" == $pattern ]]; then
-                return 0
-            fi
-            [[ "$dir" == */* ]] || break
-            dir="${dir%/*}"
+
+        # Walk the path, then each ancestor: "a/b/c", "a/b", "a".
+        candidate="$path"
+        while [[ -n "$candidate" ]]; do
+            # SC2053: stowignore entries are globs, so the unquoted right-hand
+            # sides are intentional.
+            # shellcheck disable=SC2053
+            case "$shape" in
+                root) [[ "$candidate" != */* && "$candidate" == $pattern ]] && return 0 ;;
+                path) [[ "$candidate" == $pattern ]] && return 0 ;;
+                name) [[ "$candidate" == $pattern || "${candidate##*/}" == $pattern ]] && return 0 ;;
+            esac
+            [[ "$candidate" == */* ]] || break
+            candidate="${candidate%/*}"
         done
     done
     return 1
 }
 
-# Check whether a single path should be ignored by git rules.
-#
-# Uses `git check-ignore --verbose` to distinguish between matched ignore
-# rules and negation patterns (lines starting with !). The .git/ directory
-# and the package-root .gitignore are always ignored.
-#
-# Note: this forks a subprocess per call — use __build_git_ignored_set for
-# bulk filtering. Kept as a public function for testability.
-#
-# Usage: stow_sh::git_should_ignore relpath path
-# Returns: 0 if ignored, 1 if kept
-stow_sh::git_should_ignore() {
-    local relpath="$1"
-    local path="$2"
-    local check_path output last_line
-
-    # Always ignore .git/ directory explicitly
-    if [[ "$path" == ".git" || "$path" == .git/* ]]; then
-        return 0
-    fi
-
-    # The package-root .gitignore is the repository's own bookkeeping, not
-    # payload. git never reports it as ignored (it is normally tracked), so
-    # without this it would be stowed as ~/.gitignore.
-    #
-    # Root only: a nested .gitignore is content belonging to whatever subtree
-    # ships it (a vendored tree, a project template) and still deploys. And
-    # matched on the source name, so a --dotfiles `dot-gitignore` is untouched.
-    if [[ "$path" == ".gitignore" ]]; then
-        return 0
-    fi
-
-    if [[ "$relpath" == "." ]]; then
-        check_path="$path"
-    else
-        check_path="$relpath/$path"
-    fi
-
-    local rc=0
-    output=$(git check-ignore --verbose "$check_path" 2> /dev/null) || rc=$?
-
-    if [[ $rc -eq 0 ]]; then
-        last_line=$(tail -n1 <<< "$output")
-        if [[ "$last_line" =~ ^.*:[0-9]+:!.*$ ]]; then
-            return 1  # explicitly re-included via negation pattern
-        else
-            return 0  # matched an ignore rule
-        fi
-    elif [[ $rc -eq 1 ]]; then
-        return 1  # not ignored
-    else
-        return 1  # unknown failure — default to keeping the path
-    fi
-}
-
 # Build a set of git-ignored paths using a single batched call.
 #
-# Pipes all paths through `git check-ignore -n --verbose --stdin` and
+# Pipes all paths through `git check-ignore -z -n --verbose --stdin` and
 # parses the output to determine which paths are ignored. Negation
 # patterns (lines starting with !) are handled correctly.
+#
+# git's own bookkeeping is ignored without asking git: the .git/ directory and
+# the package-root .gitignore. git never reports the latter as ignored (it is
+# normally tracked), so without this rule it would be stowed as ~/.gitignore.
+# The rule covers the root only: a nested .gitignore is content of whatever
+# subtree ships it (a vendored tree, a project template) and deploys. It
+# matches the source name, so a --dotfiles `dot-gitignore` deploys too.
 #
 # Usage: stow_sh::__build_git_ignored_set paths_array ignored_set_name [pkg_dir]
 #   paths_array — name of array containing package-relative paths to check
@@ -242,7 +149,7 @@ stow_sh::__build_git_ignored_set() {
             _ignored["$p"]=1
             continue
         fi
-        # Same for the root .gitignore — see stow_sh::git_should_ignore.
+        # Same for the root .gitignore
         if [[ "$p" == ".gitignore" ]]; then
             _ignored["$p"]=1
             stow_sh::log debug 3 "Git metadata (never stowed): '$p'"
@@ -254,40 +161,32 @@ stow_sh::__build_git_ignored_set() {
     [[ ${#check_paths[@]} -eq 0 ]] && return 0
 
     # Single batched call: -n shows non-matching lines too so we can
-    # distinguish ignored / negated / clean in one pass.
-    # Output format: <source>:<linenum>:<pattern>\t<pathname>
-    #   ignored:  ".gitignore:1:lazy-lock.json\tpath"
-    #   negated:  ".gitignore:5:!pattern\tpath"  (pattern starts with !)
-    #   clean:    "::\tpath"
-    local output
-    output=$(printf '%s\n' "${check_paths[@]}" \
-        | git -C "$pkg_dir" check-ignore -n --verbose --stdin 2> /dev/null) || true
-
-    local line rule tab_part
-    while IFS= read -r line; do
-        [[ -z "$line" ]] && continue
-        # Split on tab: left side is source:linenum:pattern, right side is pathname
-        rule="${line%%	*}"
-        tab_part="${line#*	}"
-
-        if [[ "$rule" == "::" ]]; then
-            # Not ignored — skip
-            continue
-        fi
-
-        # Extract the pattern (after second colon)
-        local pattern="${rule#*:}"    # "linenum:pattern"
-        pattern="${pattern#*:}"       # "pattern"
+    # distinguish ignored / negated / clean in one pass. -z carries each path
+    # verbatim in both directions; without it git C-quotes a path that holds
+    # non-ASCII bytes or quotes, and the set key would not match the path.
+    # Each record is four NUL-terminated fields:
+    #   <source> <linenum> <pattern> <pathname>
+    #   ignored:  ".gitignore" "1" "lazy-lock.json" "path"
+    #   negated:  ".gitignore" "5" "!pattern"       "path"
+    #   clean:    ""           ""  ""               "path"
+    local source_file linenum pattern path
+    while IFS= read -r -d '' source_file \
+        && IFS= read -r -d '' linenum \
+        && IFS= read -r -d '' pattern \
+        && IFS= read -r -d '' path; do
+        # Not ignored — skip
+        [[ -z "$source_file" ]] && continue
 
         if [[ "$pattern" == !* ]]; then
             # Negation pattern — explicitly re-included
-            stow_sh::log debug 3 "Git re-included (negation): '$tab_part'"
+            stow_sh::log debug 3 "Git re-included (negation): '$path'"
         else
             # Matched an ignore rule
-            _ignored["$tab_part"]=1
-            stow_sh::log debug 3 "Git ignored: '$tab_part'"
+            _ignored["$path"]=1
+            stow_sh::log debug 3 "Git ignored: '$path' ($source_file:$linenum)"
         fi
-    done <<< "$output"
+    done < <(printf '%s\0' "${check_paths[@]}" \
+        | git -C "$pkg_dir" check-ignore -z -n --verbose --stdin 2> /dev/null)
 }
 
 # Check if a path matches any user-supplied regex ignore pattern (-i).
@@ -295,7 +194,7 @@ stow_sh::__build_git_ignored_set() {
 # Usage: stow_sh::match_regex_ignore path
 # Returns: 0 if matched (should ignore), 1 otherwise
 stow_sh::match_regex_ignore() {
-    local path="$1"
+    local path="$1" pattern
     for pattern in "${_stow_sh_ignore[@]}"; do
         [[ "$path" =~ $pattern ]] && return 0
     done
@@ -307,7 +206,7 @@ stow_sh::match_regex_ignore() {
 # Usage: stow_sh::match_glob_ignore path
 # Returns: 0 if matched (should ignore), 1 otherwise
 stow_sh::match_glob_ignore() {
-    local path="$1"
+    local path="$1" pattern
     # SC2053: -I patterns are globs; the unquoted RHS is intentional.
     # shellcheck disable=SC2053
     for pattern in "${_stow_sh_ignore_glob[@]}"; do
@@ -316,8 +215,28 @@ stow_sh::match_glob_ignore() {
     return 1
 }
 
+# Check if a path is in the git-ignored set of the current filter run.
+#
+# Reads the associative array git_ignored from the calling
+# stow_sh::filter_candidates; the set is empty when git mode is off.
+#
+# Usage: stow_sh::__match_git_ignored path
+# Returns: 0 if matched (should ignore), 1 otherwise
+stow_sh::__match_git_ignored() {
+    [[ "$_stow_sh_git_mode" == true && -n "${git_ignored[$1]+set}" ]]
+}
+
+# The filter layers in evaluation order, one "name:predicate" entry each. A
+# predicate takes a path and returns 0 to exclude it.
+_stow_sh_filter_layers=(
+    ".stowignore:stow_sh::match_stowignore"
+    "gitignore:stow_sh::__match_git_ignored"
+    "regex ignore:stow_sh::match_regex_ignore"
+    "glob ignore:stow_sh::match_glob_ignore"
+)
+
 # Read candidate paths from stdin and emit only those that survive all
-# active filter layers (stowignore, git, regex, glob).
+# filter layers (stowignore, git, regex, glob).
 #
 # Git filtering is done in a single batched call rather than per-file
 # to avoid O(n) subprocess forks.
@@ -330,6 +249,7 @@ stow_sh::filter_candidates() {
 
     # Read all paths into an array first (needed for batched git check)
     local -a all_paths=()
+    local path
     while IFS= read -r path; do
         all_paths+=("$path")
     done
@@ -340,44 +260,23 @@ stow_sh::filter_candidates() {
         stow_sh::__build_git_ignored_set all_paths git_ignored "$pkg_dir"
     fi
 
-    # Filter each path through all layers
-    local keep
+    # The first layer that matches excludes the path.
+    local keep layer
     for path in "${all_paths[@]}"; do
         keep=true
         stow_sh::log debug 3 "Filtering: $path"
 
-        # Layer 0: .stowignore patterns (always active if loaded)
-        if [[ $keep == true ]]; then
-            if stow_sh::match_stowignore "$path"; then
-                stow_sh::log debug 3 "  → excluded by .stowignore"
+        for layer in "${_stow_sh_filter_layers[@]}"; do
+            if "${layer#*:}" "$path"; then
+                stow_sh::log debug 3 "  → excluded by ${layer%%:*}"
                 keep=false
+                break
             fi
-        fi
-
-        if [[ $keep == true && "$_stow_sh_git_mode" == true ]]; then
-            if [[ -n "${git_ignored[$path]+set}" ]]; then
-                stow_sh::log debug 3 "  → excluded by gitignore"
-                keep=false
-            fi
-        fi
-
-        if [[ $keep == true && ${#_stow_sh_ignore[@]} -gt 0 ]]; then
-            if stow_sh::match_regex_ignore "$path"; then
-                stow_sh::log debug 3 "  → excluded by regex ignore"
-                keep=false
-            fi
-        fi
-
-        if [[ $keep == true && ${#_stow_sh_ignore_glob[@]} -gt 0 ]]; then
-            if stow_sh::match_glob_ignore "$path"; then
-                stow_sh::log debug 3 "  → excluded by glob ignore"
-                keep=false
-            fi
-        fi
+        done
 
         if [[ $keep == true ]]; then
             stow_sh::log debug 3 "  → kept"
-            echo "$path"
+            printf '%s\n' "$path"
         fi
     done
 }

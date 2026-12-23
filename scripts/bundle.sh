@@ -17,9 +17,17 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 OUT="${1:-$ROOT/dist/stow.sh}"
 
-# Module load order mirrors the source block in src/main.sh: every function
+# The module load order is the source block of src/main.sh: every function
 # must be defined before main.sh's logic (appended last) calls it.
-MODULES=(version log args conditions filter scan fold xdg dotfiles stow)
+# The '$ROOT' in the sed pattern is a literal to match in main.sh, not a
+# variable to expand — single quotes are intentional.
+# shellcheck disable=SC2016
+MODULE_LIST="$(sed -n 's/^source "\$ROOT\/src\/\([^"]*\)\.sh"$/\1/p' "$ROOT/src/main.sh")"
+[[ -n "$MODULE_LIST" ]] || {
+    echo >&2 "bundle: no source lines found in src/main.sh"
+    exit 1
+}
+mapfile -t MODULES <<< "$MODULE_LIST"
 
 VERSION="$(sed -n 's/^STOW_SH_VERSION="\(.*\)"/\1/p' "$ROOT/src/version.sh")"
 

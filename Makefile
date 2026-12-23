@@ -71,12 +71,11 @@ hooks: ## Install git hooks (commit-msg format, pre-commit lint + test)
 	@$(INSTALL) -m 755 hooks/* .git/hooks/
 	@echo "Git hooks installed."
 
-lint: ## shellcheck (required) + shfmt diff (advisory)
+lint: ## shellcheck + shfmt diff (both required)
 	$(call require,shellcheck,Install shellcheck.)
+	$(call require,shfmt,Install shfmt.)
 	shellcheck $(SHELL_SOURCES) $(HOOK_SOURCES)
-	@# The tree is not yet fully shfmt-clean, so a diff is a hint, not a failure.
-	@if command -v shfmt >/dev/null 2>&1; then shfmt -d $(SHELL_SOURCES) || true; \
-	else echo "shfmt not found — skipping format check."; fi
+	shfmt -d $(SHELL_SOURCES)
 
 fmt: ## Format shell sources in place with shfmt
 	$(call require,shfmt,Install shfmt.)
@@ -97,13 +96,9 @@ toc: ## Regenerate the README table of contents
 clean: ## Remove build output
 	$(RMDIR) "$(DIST)"
 
-release: ## Clean tree → hooks → lint → test → cz bump → changelog → tag
+release: ## Clean tree → hooks → lint → test → cz bump (changelog + tag)
 	$(call require,cz,Install commitizen.)
 	@test -z "$$(git status --porcelain)" || { echo >&2 "ERROR: working tree is not clean."; exit 1; }
 	@$(MAKE) --no-print-directory hooks lint test
 	@cz bump
-	@cz changelog
-	@ver=$$(git tag --sort=-creatordate | head -1); \
-	git add CHANGELOG.md && git commit --amend --no-edit && \
-	git tag -d "$$ver" && git tag "$$ver" && \
-	printf '\nRelease %s ready. Push with:\n  git push && git push --tags\n' "$$ver"
+	@printf '\nRelease %s ready. Push with:\n  git push && git push --tags\n' "$$(git describe --tags --abbrev=0)"

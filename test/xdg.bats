@@ -94,3 +94,27 @@ setup() {
     # XDG_RUNTIME_DIR is /run/... — not under /home/user, should be absent
     [[ "$output" != *"/run/"* ]]
 }
+
+@test "compute_xdg_barriers keeps the written path of a symlink below the target" {
+    local dir="$BATS_TEST_TMPDIR"
+    mkdir -p "$dir/home/real" "$dir/ext"
+    ln -s ../ext "$dir/home/.config"
+    ln -s real "$dir/home/.local"
+    ln -s home "$dir/alias"
+
+    # The symlink leads out of the target.
+    XDG_CONFIG_HOME="$dir/home/.config" run stow_sh::compute_xdg_barriers "$dir/home"
+    [ "$status" -eq 0 ]
+    [ "$output" = ".config" ]
+    # The same through a symlinked $HOME, for each form of the target.
+    XDG_CONFIG_HOME="$dir/alias/.config" run stow_sh::compute_xdg_barriers "$dir/home"
+    [ "$output" = ".config" ]
+    XDG_CONFIG_HOME="$dir/home/.config" run stow_sh::compute_xdg_barriers "$dir/alias"
+    [ "$output" = ".config" ]
+    # The symlink stays below the target: both paths name the directory.
+    XDG_DATA_HOME="$dir/alias/.local/share" run stow_sh::compute_xdg_barriers "$dir/home"
+    [ "$(sort <<< "$output")" = $'.local/share\nreal/share' ]
+    # A path that only resolves into another directory is no barrier.
+    XDG_CONFIG_HOME="$dir/ext" run stow_sh::compute_xdg_barriers "$dir/home"
+    [ "$output" = "" ]
+}

@@ -16,12 +16,29 @@ setup() {
 }
 
 teardown() {
+    # Leave the test tree before it goes away, so no later command
+    # starts from a directory that does not exist.
+    cd "$BATS_TEST_DIRNAME"
     rm -rf "$TEST_DIR"
 }
 
 # ============================================================
 # Basic stow operations
 # ============================================================
+
+@test "integration: stow from a symlinked cwd creates resolving links" {
+    local pkg="$SOURCE_DIR/pkg"
+    mkdir -p "$pkg" "$TEST_DIR/a/b/c"
+    echo "content" > "$pkg/.bashrc"
+    # The symlink sits at another depth than the directory it points to.
+    ln -s "$TEST_DIR" "$TEST_DIR/a/b/c/alias"
+
+    cd "$TEST_DIR/a/b/c/alias/dotfiles"
+    run "$STOW_SH" -G --no-xdg -S pkg
+    [ "$status" -eq 0 ]
+    [ -L "$TEST_DIR/.bashrc" ]
+    [ "$(cat "$TEST_DIR/.bashrc")" = "content" ]
+}
 
 @test "integration: stow flat files" {
     local pkg="$SOURCE_DIR/pkg"
@@ -1502,7 +1519,7 @@ EOF
 }
 
 # ============================================================
-# -D/-R without packages auto-discovers subdirs (regression)
+# -D/-R without packages auto-discovers subdirs
 # ============================================================
 
 @test "integration: -D without packages auto-discovers and unstows all subdirs" {
@@ -1531,7 +1548,7 @@ EOF
     [ -L "$TARGET_DIR/.vimrc" ]
     [ -L "$TARGET_DIR/.bashrc" ]
 
-    # Unstow with -Dv — used to default to self-unstow (.) and miss everything
+    # Unstow with -Dv and no package name discovers the packages
     "$STOW_SH" -G -d "$SOURCE_DIR" -t "$TARGET_DIR" -Dv
     [ ! -e "$TARGET_DIR/.vimrc" ]
     [ ! -e "$TARGET_DIR/.bashrc" ]
@@ -1687,8 +1704,8 @@ EOF
 }
 
 @test "integration: --dotfiles never folds a dir containing a dot- file" {
-    # Regression: folding a dir with a dot- entry would expose the raw
-    # 'dot-yamlfmt' name instead of translating it to '.yamlfmt'.
+    # A fold of a dir with a dot- entry exposes the raw 'dot-yamlfmt' name.
+    # The link name must be '.yamlfmt'.
     local pkg="$SOURCE_DIR/pkg"
     mkdir -p "$pkg/dot-config/yamlfmt"
     echo "y" > "$pkg/dot-config/yamlfmt/dot-yamlfmt"
@@ -1719,4 +1736,1902 @@ EOF
     [ -L "$TARGET_DIR/.config/aaa" ]
     [ -L "$TARGET_DIR/.config/bbb" ]
     [ -f "$TARGET_DIR/.config/existing" ] && [ ! -L "$TARGET_DIR/.config/existing" ]
+}
+
+# ============================================================
+# Command line
+# ============================================================
+
+@test "integration: several positional packages are stowed" {
+    mkdir -p "$SOURCE_DIR/vim" "$SOURCE_DIR/bash"
+    echo "v" > "$SOURCE_DIR/vim/.vimrc"
+    echo "b" > "$SOURCE_DIR/bash/.bashrc"
+
+    run "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" vim bash
+    [ "$status" -eq 0 ]
+    [ -L "$TARGET_DIR/.vimrc" ]
+    [ -L "$TARGET_DIR/.bashrc" ]
+}
+
+@test "integration: files named like echo options are stowed" {
+    mkdir -p "$SOURCE_DIR/pkg"
+    touch "$SOURCE_DIR/pkg/"{-n,-e,-E}
+
+    run "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" pkg
+    [ "$status" -eq 0 ]
+    [ -L "$TARGET_DIR/-n" ]
+    [ -L "$TARGET_DIR/-e" ]
+    [ -L "$TARGET_DIR/-E" ]
+}
+
+@test "integration: an XDG directory named -n is a fold barrier" {
+    mkdir -p "$SOURCE_DIR/pkg/-n/app"
+    touch "$SOURCE_DIR/pkg/-n/app/conf"
+
+    XDG_CONFIG_HOME="$TARGET_DIR/-n" run "$STOW_SH" -G -d "$SOURCE_DIR" -t "$TARGET_DIR" pkg
+    [ "$status" -eq 0 ]
+    [ -d "$TARGET_DIR/-n" ]
+    [ ! -L "$TARGET_DIR/-n" ]
+}
+
+@test "integration: a target equal to the source leaves the package intact" {
+    echo "content" > "$SOURCE_DIR/file"
+
+    run "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$SOURCE_DIR" --force .
+    [ "$status" -eq 1 ]
+    [ ! -L "$SOURCE_DIR/file" ]
+    [ "$(cat "$SOURCE_DIR/file")" = "content" ]
+}
+
+@test "integration: a target inside a package gets no links" {
+    mkdir -p "$SOURCE_DIR/a/sub"
+    echo "content" > "$SOURCE_DIR/a/file"
+
+    run "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$SOURCE_DIR/a" -S a
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"Target directory"* ]]
+    [ ! -L "$SOURCE_DIR/a/sub" ]
+}
+
+@test "integration: a missing package is named and nothing changes" {
+    mkdir -p "$SOURCE_DIR/vim"
+    echo "v" > "$SOURCE_DIR/vim/.vimrc"
+
+    local name
+    for name in nosuch no/such; do
+        run "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -S vim "$name"
+        [ "$status" -eq 1 ]
+        [[ "$output" == *"Package '$name' not found"* ]]
+        [ ! -e "$TARGET_DIR/.vimrc" ]
+    done
+}
+
+@test "integration: an invalid ignore regex stows nothing" {
+    mkdir -p "$SOURCE_DIR/pkg"
+    touch "$SOURCE_DIR/pkg/.rc"
+
+    run "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -i '(' pkg
+    [ "$status" -eq 1 ]
+    [ ! -e "$TARGET_DIR/.rc" ]
+}
+
+@test "integration: -d and -t accept attached values" {
+    mkdir -p "$SOURCE_DIR/pkg"
+    touch "$SOURCE_DIR/pkg/.rc"
+
+    run "$STOW_SH" -G --no-xdg "-d$SOURCE_DIR" "-t$TARGET_DIR" pkg
+    [ "$status" -eq 0 ]
+    [ -L "$TARGET_DIR/.rc" ]
+}
+
+@test "integration: a file name with a newline fails the run with no changes" {
+    mkdir -p "$SOURCE_DIR/good" "$SOURCE_DIR/bad"
+    touch "$SOURCE_DIR/good/.rc" "$SOURCE_DIR/bad/"$'two\nlines'
+
+    run "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" good bad
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"newline are not supported"* ]]
+    [[ "$output" != *"Source does not exist"* ]]
+    [ ! -e "$TARGET_DIR/.rc" ]
+}
+
+@test "integration: an action flag apart from its package acts on that package only" {
+    mkdir -p "$SOURCE_DIR/vim" "$SOURCE_DIR/bash"
+    echo "v" > "$SOURCE_DIR/vim/.vimrc"
+    echo "b" > "$SOURCE_DIR/bash/.bashrc"
+    local -a base=("$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR")
+
+    local args
+    for args in "vim -D" "-Dv vim" "-D -- vim"; do
+        "${base[@]}" -S vim bash
+        # shellcheck disable=SC2086
+        run "${base[@]}" $args
+        [ -L "$TARGET_DIR/.bashrc" ]
+        if [[ "$args" == "vim -D" ]]; then
+            [ "$status" -eq 1 ]
+            [ -L "$TARGET_DIR/.vimrc" ]
+        else
+            [ "$status" -eq 0 ]
+            [ ! -e "$TARGET_DIR/.vimrc" ]
+        fi
+    done
+}
+
+@test "integration: os and os-like annotations select one variant each" {
+    mkdir -p "$SOURCE_DIR/pkg"
+    echo "u" > "$SOURCE_DIR/pkg/.rc##os.ubuntu"
+    echo "d" > "$SOURCE_DIR/pkg/.rc##os.debian"
+    echo "f" > "$SOURCE_DIR/pkg/.family##os-like.debian"
+    printf 'ID=ubuntu\nID_LIKE=debian\n' > "$TEST_DIR/os-release"
+    export _stow_sh_os_release_file="$TEST_DIR/os-release"
+
+    run "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -S pkg
+    [ "$status" -eq 0 ]
+    [ "$(cat "$TARGET_DIR/.rc")" = "u" ]
+    [ "$(cat "$TARGET_DIR/.family")" = "f" ]
+}
+
+@test "integration: a missing option value is a clean error" {
+    run "$STOW_SH" -G -d
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"requires a value"* ]]
+    [[ "$output" != *"unbound variable"* ]]
+}
+
+# A package name that contains a command substitution must stay inert when
+# the resolution cache drops it (--adopt changes the package directory).
+@test "integration: a package name is never evaluated as shell code" {
+    local name='p$(touch pwned)'
+    mkdir -p "$SOURCE_DIR/$name"
+    echo "package" > "$SOURCE_DIR/$name/.bashrc"
+    echo "target" > "$TARGET_DIR/.bashrc"
+    cd "$TEST_DIR"
+
+    run "$STOW_SH" -G --no-xdg --adopt -d "$SOURCE_DIR" -t "$TARGET_DIR" -S "$name"
+    cd "$BATS_TEST_DIRNAME"
+    [ "$status" -eq 0 ]
+    [ -L "$TARGET_DIR/.bashrc" ]
+    [ ! -e "$TEST_DIR/pwned" ]
+}
+
+@test "integration: os.<kernel> annotation deploys the file" {
+    local pkg="$SOURCE_DIR/pkg" kernel
+    kernel="$(uname -s)"
+    kernel="${kernel,,}"
+    mkdir -p "$pkg"
+    echo "content" > "$pkg/.profile##os.$kernel"
+
+    run "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -S pkg
+    [ "$status" -eq 0 ]
+    [ -L "$TARGET_DIR/.profile" ]
+}
+
+@test "integration: a prefix-named sibling package keeps its files in a split" {
+    # "vim" is a string prefix of "vim-extra". The fold point belongs to
+    # vim-extra, so vim must not evict its files or write into its directory.
+    mkdir -p "$SOURCE_DIR/vim-extra/.config/app" "$SOURCE_DIR/vim/.config/app/sub"
+    echo "x" > "$SOURCE_DIR/vim-extra/.config/app/x.conf"
+    echo "y" > "$SOURCE_DIR/vim/.config/app/sub/y.conf"
+    echo "z" > "$SOURCE_DIR/vim/.config/app/z##no"
+    git -C "$SOURCE_DIR" init -q
+    git -C "$SOURCE_DIR" add .
+
+    export XDG_CONFIG_HOME="$TARGET_DIR/.config"
+    run "$STOW_SH" -d "$SOURCE_DIR" -t "$TARGET_DIR" -S vim-extra
+    [ "$status" -eq 0 ]
+    [ -L "$TARGET_DIR/.config/app" ]
+
+    run "$STOW_SH" -d "$SOURCE_DIR" -t "$TARGET_DIR" -S vim
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"+ unfold $TARGET_DIR/.config/app (shared fold point)"* ]]
+    [[ "$output" != *"evict"* ]]
+
+    [ "$(readlink -f "$TARGET_DIR/.config/app/x.conf")" = "$(readlink -f "$SOURCE_DIR/vim-extra/.config/app/x.conf")" ]
+    [ "$(cat "$TARGET_DIR/.config/app/sub/y.conf")" = "y" ]
+    [ -f "$SOURCE_DIR/vim-extra/.config/app/x.conf" ]
+    [ ! -L "$SOURCE_DIR/vim-extra/.config/app/x.conf" ]
+    [ ! -e "$SOURCE_DIR/vim-extra/.config/app/sub" ]
+}
+
+# ============================================================
+# Pre-flight guarantees
+# ============================================================
+
+@test "integration: a regular file as parent of a link path aborts with zero changes" {
+    mkdir -p "$SOURCE_DIR/pkg/app"
+    echo "a" > "$SOURCE_DIR/pkg/.aaa"
+    echo "rc" > "$SOURCE_DIR/pkg/app/rc"
+    echo "mine" > "$TARGET_DIR/app"
+
+    run "$STOW_SH" -G --no-xdg --no-folding -d "$SOURCE_DIR" -t "$TARGET_DIR" -S pkg
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"Conflict: '$TARGET_DIR/app' is not a directory"* ]]
+    [[ "$output" == *"no changes made"* ]]
+    [ ! -L "$TARGET_DIR/.aaa" ]
+    [ "$(cat "$TARGET_DIR/app")" = "mine" ]
+}
+
+@test "integration: a dangling symlink as parent of a link path aborts with zero changes" {
+    mkdir -p "$SOURCE_DIR/pkg/app/sub"
+    echo "a" > "$SOURCE_DIR/pkg/.aaa"
+    echo "rc" > "$SOURCE_DIR/pkg/app/sub/rc"
+    ln -s "$TEST_DIR/unmounted" "$TARGET_DIR/app"
+
+    run "$STOW_SH" -G --no-xdg --no-folding --force -d "$SOURCE_DIR" -t "$TARGET_DIR" -S pkg
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"Conflict: '$TARGET_DIR/app' is not a directory"* ]]
+    [ ! -L "$TARGET_DIR/.aaa" ]
+    [ "$(readlink "$TARGET_DIR/app")" = "$TEST_DIR/unmounted" ]
+    [ ! -e "$TEST_DIR/unmounted" ]
+}
+
+@test "integration: a file below a fold point of another package conflicts in each mode" {
+    mkdir -p "$SOURCE_DIR/other/app" "$SOURCE_DIR/pkg/app"
+    echo "theirs" > "$SOURCE_DIR/other/app/x"
+    echo "ours" > "$SOURCE_DIR/pkg/.aaa"
+    echo "ours" > "$SOURCE_DIR/pkg/app/x"
+    echo "ours" > "$SOURCE_DIR/pkg/app/y"
+    echo "ours" > "$SOURCE_DIR/pkg/app/z##no"
+    "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -S other
+    [ -L "$TARGET_DIR/app" ]
+
+    local mode
+    for mode in "" --force --adopt; do
+        run "$STOW_SH" -G --no-xdg $mode -d "$SOURCE_DIR" -t "$TARGET_DIR" -S pkg
+        [ "$status" -eq 1 ]
+        [[ "$output" == *"Conflict: both '$SOURCE_DIR/other/app/x' and '$SOURCE_DIR/pkg/app/x' map to '$TARGET_DIR/app/x'"* ]]
+        [ "$(readlink "$TARGET_DIR/app")" = "../dotfiles/other/app" ]
+        [ ! -L "$TARGET_DIR/.aaa" ]
+        [ "$(ls "$SOURCE_DIR/other/app")" = "x" ]
+        [ "$(cat "$SOURCE_DIR/other/app/x")" = "theirs" ]
+        [ "$(cat "$SOURCE_DIR/pkg/app/x")" = "ours" ]
+    done
+}
+
+@test "integration: a user symlink that leads into another package is a conflict" {
+    mkdir -p "$SOURCE_DIR/other/app" "$SOURCE_DIR/pkg/alias"
+    echo "theirs" > "$SOURCE_DIR/other/app/x"
+    echo "ours" > "$SOURCE_DIR/pkg/alias/y"
+    ln -s "$TARGET_DIR/app" "$TARGET_DIR/alias"
+    "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -S other
+
+    run "$STOW_SH" -G --no-xdg --no-folding -d "$SOURCE_DIR" -t "$TARGET_DIR" -S pkg
+    [ "$status" -eq 1 ]
+    [ "$(ls "$SOURCE_DIR/other/app")" = "x" ]
+}
+
+@test "integration: a user symlink to a directory outside the source stays usable" {
+    mkdir -p "$SOURCE_DIR/pkg/.config" "$TEST_DIR/elsewhere"
+    echo "x" > "$SOURCE_DIR/pkg/.config/x"
+    ln -s "$TEST_DIR/elsewhere" "$TARGET_DIR/.config"
+
+    run "$STOW_SH" -G --no-xdg --no-folding -d "$SOURCE_DIR" -t "$TARGET_DIR" -S pkg
+    [ "$status" -eq 0 ]
+    [ -L "$TARGET_DIR/.config" ]
+    [ "$(cat "$TEST_DIR/elsewhere/x")" = "x" ]
+}
+
+@test "integration: --adopt refuses a directory where the package has a file" {
+    mkdir -p "$SOURCE_DIR/pkg" "$TARGET_DIR/app"
+    echo "a" > "$SOURCE_DIR/pkg/.aaa"
+    echo "ours" > "$SOURCE_DIR/pkg/app"
+    echo "mine" > "$TARGET_DIR/app/data"
+
+    run "$STOW_SH" -G --no-xdg --adopt -d "$SOURCE_DIR" -t "$TARGET_DIR" -S pkg
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"Conflict: cannot adopt '$TARGET_DIR/app'"* ]]
+    [ ! -L "$TARGET_DIR/.aaa" ]
+    [ "$(ls "$TARGET_DIR/app")" = "data" ]
+    [ "$(cat "$SOURCE_DIR/pkg/app")" = "ours" ]
+}
+
+@test "integration: --adopt refuses a file where the package has a directory" {
+    mkdir -p "$SOURCE_DIR/pkg/app"
+    echo "a" > "$SOURCE_DIR/pkg/.aaa"
+    echo "ours" > "$SOURCE_DIR/pkg/app/rc"
+    echo "mine" > "$TARGET_DIR/app"
+
+    run "$STOW_SH" -G --no-xdg --adopt -d "$SOURCE_DIR" -t "$TARGET_DIR" -S pkg
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"Conflict: cannot adopt '$TARGET_DIR/app'"* ]]
+    [ ! -L "$TARGET_DIR/.aaa" ]
+    [ "$(cat "$TARGET_DIR/app")" = "mine" ]
+    [ "$(ls "$SOURCE_DIR/pkg/app")" = "rc" ]
+}
+
+@test "integration: restow evicts application state from a stale fold point" {
+    mkdir -p "$SOURCE_DIR/pkg/app"
+    git -C "$SOURCE_DIR" init -q
+    echo "cfg" > "$SOURCE_DIR/pkg/app/config"
+    "$STOW_SH" --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -S pkg
+    [ -L "$TARGET_DIR/app" ]
+    echo "state" > "$TARGET_DIR/app/state"
+    echo "state" > "$SOURCE_DIR/.gitignore"
+
+    run "$STOW_SH" -n --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -R pkg
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"WOULD evict"* ]]
+    [[ "$output" != *"WOULD unlink"* ]]
+
+    run "$STOW_SH" --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -R pkg
+    [ "$status" -eq 0 ]
+    [ "$(cat "$TARGET_DIR/app/state")" = "state" ]
+    [ ! -e "$SOURCE_DIR/pkg/app/state" ]
+    [ -L "$TARGET_DIR/app/config" ]
+}
+
+@test "integration: restow --no-evict keeps a stale fold point" {
+    mkdir -p "$SOURCE_DIR/pkg/app"
+    git -C "$SOURCE_DIR" init -q
+    echo "cfg" > "$SOURCE_DIR/pkg/app/config"
+    "$STOW_SH" --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -S pkg
+    echo "state" > "$TARGET_DIR/app/state"
+    echo "state" > "$SOURCE_DIR/.gitignore"
+
+    run "$STOW_SH" --no-evict --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -R pkg
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"Stale fold point kept"* ]]
+    [ -L "$TARGET_DIR/app" ]
+    [ "$(cat "$TARGET_DIR/app/state")" = "state" ]
+}
+
+@test "integration: restow --no-folding takes a fold point apart outside git" {
+    mkdir -p "$SOURCE_DIR/pkg/app/sub"
+    echo "a" > "$SOURCE_DIR/pkg/app/a"
+    echo "b" > "$SOURCE_DIR/pkg/app/sub/b"
+    "$STOW_SH" --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -S pkg
+    [ -L "$TARGET_DIR/app" ]
+
+    run "$STOW_SH" --no-folding --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -R pkg
+    [ "$status" -eq 0 ]
+    [ ! -L "$TARGET_DIR/app" ]
+    [ -L "$TARGET_DIR/app/a" ]
+    [ -L "$TARGET_DIR/app/sub/b" ]
+}
+
+# Run the conflict checks shared by the duplicate link path tests.
+# Usage: assert_aborts_unchanged expected_message args ...
+assert_aborts_unchanged() {
+    local message="$1"
+    shift
+    run "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" "$@"
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"$message"* ]]
+    [[ "$output" == *"no changes made"* ]]
+    [ -z "$(ls -A "$TARGET_DIR")" ]
+}
+
+@test "integration: two true variants of one path abort with zero changes" {
+    local pkg="$SOURCE_DIR/pkg"
+    mkdir -p "$pkg"
+    echo "0" > "$pkg/.aaa"
+    echo "1" > "$pkg/.rc##extension.a"
+    echo "2" > "$pkg/.rc##extension.b"
+
+    assert_aborts_unchanged "Conflict: both '$pkg/.rc##extension.a' and '$pkg/.rc##extension.b' map to '$TARGET_DIR/.rc'" -S pkg
+    assert_aborts_unchanged "Conflict: both" --force -S pkg
+}
+
+@test "integration: a variant with a false condition does not claim the path" {
+    mkdir -p "$SOURCE_DIR/pkg"
+    echo "1" > "$SOURCE_DIR/pkg/.rc##extension.a"
+    echo "2" > "$SOURCE_DIR/pkg/.rc##no"
+
+    run "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -S pkg
+    [ "$status" -eq 0 ]
+    [ "$(cat "$TARGET_DIR/.rc")" = "1" ]
+}
+
+@test "integration: two packages with one link path abort with zero changes" {
+    mkdir -p "$SOURCE_DIR/a" "$SOURCE_DIR/b"
+    echo "a" > "$SOURCE_DIR/a/.rc"
+    echo "b" > "$SOURCE_DIR/b/.rc"
+
+    local message="Conflict: both '$SOURCE_DIR/a/.rc' and '$SOURCE_DIR/b/.rc' map to '$TARGET_DIR/.rc'"
+    assert_aborts_unchanged "$message" -S a b
+    assert_aborts_unchanged "$message" --force -S a b
+    assert_aborts_unchanged "$message" -R a -S b
+}
+
+@test "integration: two packages of one run share a directory in each order" {
+    mkdir -p "$SOURCE_DIR"/{a,b}/app/both "$SOURCE_DIR/a/app/only-a" "$SOURCE_DIR/b/app/only-b"
+    local name order
+    for name in a b; do
+        echo "$name" | tee "$SOURCE_DIR/$name/app/$name" "$SOURCE_DIR/$name/app/both/$name" \
+            > "$SOURCE_DIR/$name/app/only-$name/f"
+    done
+    # A file without a link needs no directory
+    mkdir -p "$SOURCE_DIR/b/app/only-a"
+    echo "no" > "$SOURCE_DIR/b/app/only-a/no##no"
+
+    for order in "-S a b" "-S b a" "-R a -S b" "-R b a"; do
+        # shellcheck disable=SC2086
+        run "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" $order
+        [ "$status" -eq 0 ]
+        for name in a b; do
+            [ "$(readlink "$TARGET_DIR/app/$name")" = "../../dotfiles/$name/app/$name" ]
+            [ "$(readlink "$TARGET_DIR/app/both/$name")" = "../../../dotfiles/$name/app/both/$name" ]
+            [ "$(readlink "$TARGET_DIR/app/only-$name")" = "../../dotfiles/$name/app/only-$name" ]
+        done
+        run "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -D a b
+        [ "$status" -eq 0 ]
+        [ -z "$(ls -A "$TARGET_DIR")" ]
+    done
+}
+
+@test "integration: a file below a planned fold point aborts with zero changes" {
+    mkdir -p "$SOURCE_DIR/a/app/sub" "$SOURCE_DIR/b/app"
+    echo "a" > "$SOURCE_DIR/a/app/sub/a"
+    echo "b" > "$SOURCE_DIR/b/app/sub"
+    echo "c" > "$SOURCE_DIR/b/app/c##no"
+
+    assert_aborts_unchanged "map to '$TARGET_DIR/app/sub'" -S a b
+}
+
+@test "integration: a file over a planned directory aborts with zero changes" {
+    mkdir -p "$SOURCE_DIR/a/app" "$SOURCE_DIR/b"
+    echo "a" > "$SOURCE_DIR/a/app/a"
+    echo "c" > "$SOURCE_DIR/a/app/c##no"
+    echo "b" > "$SOURCE_DIR/b/app"
+
+    assert_aborts_unchanged "Conflict: '$SOURCE_DIR/b/app' maps to '$TARGET_DIR/app'" -S a b
+}
+
+@test "integration: a fold point over a planned directory links its children" {
+    mkdir -p "$SOURCE_DIR/a/app" "$SOURCE_DIR/b/app"
+    echo "a" > "$SOURCE_DIR/a/app/a"
+    echo "c" > "$SOURCE_DIR/a/app/c##no"
+    echo "b" > "$SOURCE_DIR/b/app/b"
+
+    run "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -S a b
+    [ "$status" -eq 0 ]
+    [ "$(cat "$TARGET_DIR/app/a")" = "a" ]
+    [ "$(cat "$TARGET_DIR/app/b")" = "b" ]
+
+    # In an existing directory too, where both packages auto-unfold
+    echo "b" > "$SOURCE_DIR/b/app/a"
+    run "$STOW_SH" -G --no-xdg --force -d "$SOURCE_DIR" -t "$TARGET_DIR" -S a b
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"map to '$TARGET_DIR/app/a'"* ]]
+    [ "$(cat "$TARGET_DIR/app/a")" = "a" ]
+}
+
+@test "integration: one place reached through a user symlink has one claim" {
+    mkdir -p "$SOURCE_DIR/a/.config" "$SOURCE_DIR/b/cfg" "$TARGET_DIR/cfg"
+    echo "a" > "$SOURCE_DIR/a/.config/rc"
+    echo "b" > "$SOURCE_DIR/b/cfg/rc"
+    ln -s cfg "$TARGET_DIR/.config"
+
+    run "$STOW_SH" -G --no-xdg --no-folding -d "$SOURCE_DIR" -t "$TARGET_DIR" -S a b
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"no changes made"* ]]
+    [ -z "$(ls -A "$TARGET_DIR/cfg")" ]
+}
+
+@test "integration: restow and stow of one package do not conflict" {
+    mkdir -p "$SOURCE_DIR/pkg/app"
+    echo "rc" > "$SOURCE_DIR/pkg/.rc"
+    echo "a" > "$SOURCE_DIR/pkg/app/a"
+
+    local i
+    for i in 1 2; do
+        run "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -R pkg -S pkg
+        [ "$status" -eq 0 ]
+        [ -L "$TARGET_DIR/.rc" ]
+        [ -L "$TARGET_DIR/app" ]
+    done
+}
+
+@test "integration: --no-folding opens a fold point for another package" {
+    mkdir -p "$SOURCE_DIR/a/app" "$SOURCE_DIR/b/app"
+    echo "a" > "$SOURCE_DIR/a/app/a"
+    echo "b" > "$SOURCE_DIR/b/app/b"
+    "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -S a
+    [ -L "$TARGET_DIR/app" ]
+
+    run "$STOW_SH" -G --no-xdg --no-folding -d "$SOURCE_DIR" -t "$TARGET_DIR" -S a b
+    [ "$status" -eq 0 ]
+    [ "$(cat "$TARGET_DIR/app/a")" = "a" ]
+    [ "$(cat "$TARGET_DIR/app/b")" = "b" ]
+    [ "$(ls "$SOURCE_DIR/a/app")" = "a" ]
+}
+
+@test "integration: an unstowed package makes room for another in one run" {
+    # b replaces a link, a fold point, a path below a fold point, and a
+    # directory that the parent cleanup deletes.
+    mkdir -p "$SOURCE_DIR"/a/{app,bin/sub,lib,opt} "$SOURCE_DIR"/b/{app,bin,lib}
+    echo "a" | tee "$SOURCE_DIR"/a/{.rc,app/x,bin/sub/x,lib/x,opt/x} > /dev/null
+    echo "b" | tee "$SOURCE_DIR"/b/{.rc,app/y,bin/sub,lib/y,opt} > /dev/null
+    touch "$SOURCE_DIR/a/opt/z##no" "$SOURCE_DIR/b/lib/z##no" "$SOURCE_DIR/b/bin/z##no"
+    "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -S a
+    [ -L "$TARGET_DIR/bin" ]
+    [ -d "$TARGET_DIR/opt" ] && [ ! -L "$TARGET_DIR/opt" ]
+
+    run "$STOW_SH" -n -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -D a -S b
+    [ "$status" -eq 0 ]
+    [ "$(cat "$TARGET_DIR/.rc")" = "a" ]
+
+    run "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -D a -S b
+    [ "$status" -eq 0 ]
+    local file
+    for file in .rc app/y bin/sub lib/y opt; do
+        [ "$(cat "$TARGET_DIR/$file")" = "b" ]
+    done
+    [ ! -e "$TARGET_DIR/app/x" ]
+    [ -z "$(find "$SOURCE_DIR" -type l)" ]
+}
+
+@test "integration: a user file keeps its directory in the way of another package" {
+    mkdir -p "$SOURCE_DIR/a/app" "$SOURCE_DIR/b" "$TARGET_DIR/app"
+    echo "a" > "$SOURCE_DIR/a/app/x"
+    echo "b" > "$SOURCE_DIR/b/app"
+    echo "mine" > "$TARGET_DIR/app/data"
+    "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -S a
+
+    run "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -D a -S b
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"no changes made"* ]]
+    [ -L "$TARGET_DIR/app/x" ]
+}
+
+@test "integration: unstow of two packages ignores the path of the first" {
+    mkdir -p "$SOURCE_DIR/a" "$SOURCE_DIR/b"
+    echo "a" > "$SOURCE_DIR/a/.rc"
+    echo "b" > "$SOURCE_DIR/b/.rc"
+    "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -S a
+
+    run "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -D a b
+    [ "$status" -eq 0 ]
+    [ ! -L "$TARGET_DIR/.rc" ]
+}
+
+@test "integration: a dry-run restow shows the link it creates again" {
+    mkdir -p "$SOURCE_DIR/pkg/app"
+    echo "a" > "$SOURCE_DIR/pkg/app/a"
+    "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -S pkg
+
+    run "$STOW_SH" -n -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -R pkg -S pkg
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"WOULD unlink $TARGET_DIR/app"* ]]
+    [ "$(grep -c "WOULD link $TARGET_DIR/app " <<< "$output")" -eq 1 ]
+}
+
+@test "integration: unstow and restow accept a link to another variant" {
+    local pkg="$SOURCE_DIR/pkg" op
+    mkdir -p "$pkg/app##!extension" "$pkg/app##extension" "$pkg/app##no"
+    echo "no" | tee "$pkg/.rc##no" "$pkg/.rc##!extension" "$pkg/app##no/f" "$pkg/app##!extension/f" > /dev/null
+    echo "yes" | tee "$pkg/.rc##extension" "$pkg/app##extension/f" > /dev/null
+    "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -S pkg
+    [ -L "$TARGET_DIR/app" ]
+
+    run "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -R pkg
+    [ "$status" -eq 0 ]
+    [ "$(cat "$TARGET_DIR/.rc")" = "yes" ]
+    [ "$(cat "$TARGET_DIR/app/f")" = "yes" ]
+
+    run "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -D pkg
+    [ "$status" -eq 0 ]
+    [ -z "$(ls -A "$TARGET_DIR")" ]
+}
+
+@test "integration: restow moves a link to the variant that is now true" {
+    local pkg="$SOURCE_DIR/pkg"
+    mkdir -p "$pkg"
+    echo "old" > "$pkg/.rc##no"
+    echo "new" > "$pkg/.rc##extension"
+    ln -s "../dotfiles/pkg/.rc##no" "$TARGET_DIR/.rc"
+
+    run "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -R pkg
+    [ "$status" -eq 0 ]
+    [ "$(cat "$TARGET_DIR/.rc")" = "new" ]
+}
+
+@test "integration: unstow skips a link to another path of the package" {
+    mkdir -p "$SOURCE_DIR/pkg"
+    echo "a" > "$SOURCE_DIR/pkg/.a"
+    echo "b" > "$SOURCE_DIR/pkg/.b"
+    ln -s "../dotfiles/pkg/.b" "$TARGET_DIR/.a"
+
+    run "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -D pkg
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"~ skip $TARGET_DIR/.a (not a link of pkg)"* ]]
+    [ "$(readlink "$TARGET_DIR/.a")" = "../dotfiles/pkg/.b" ]
+}
+
+@test "integration: unstow leaves the links that the same run made for another package" {
+    # a has a link, a directory, and a fold point where b has a file
+    mkdir -p "$SOURCE_DIR"/a/{dir,fold} "$SOURCE_DIR"/b/fold
+    echo "a" | tee "$SOURCE_DIR"/a/{.rc,dir/x,fold/x} > /dev/null
+    echo "b" | tee "$SOURCE_DIR"/b/{.rc,dir,fold/x} > /dev/null
+    touch "$SOURCE_DIR/a/dir/z##no"
+
+    run "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -R a -D b
+    [ "$status" -eq 0 ]
+    [ "$(cat "$TARGET_DIR/.rc")" = "a" ]
+    [ "$(cat "$TARGET_DIR/dir/x")" = "a" ]
+    [ "$(cat "$TARGET_DIR/fold/x")" = "a" ]
+}
+
+@test "integration: unstow finds a link of the same run through a user symlink" {
+    mkdir -p "$SOURCE_DIR/a/cfg" "$SOURCE_DIR/b/.config" "$TARGET_DIR/cfg"
+    echo "a" > "$SOURCE_DIR/a/cfg/rc"
+    echo "b" > "$SOURCE_DIR/b/.config/rc"
+    ln -s cfg "$TARGET_DIR/.config"
+
+    run "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -R a -D b
+    [ "$status" -eq 0 ]
+    [ "$(cat "$TARGET_DIR/cfg/rc")" = "a" ]
+}
+
+@test "integration: a dry-run unstow does not run a command in a directory name" {
+    local name='d$(touch pwned)'
+    mkdir -p "$SOURCE_DIR/pkg/$name"
+    echo "a" > "$SOURCE_DIR/pkg/$name/a"
+    echo "b" > "$SOURCE_DIR/pkg/$name/b"
+    cd "$TEST_DIR"
+    "$STOW_SH" -G --no-xdg --no-folding -d "$SOURCE_DIR" -t "$TARGET_DIR" -S pkg
+
+    run "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -D pkg
+    [ "$status" -eq 0 ]
+    [ ! -e "$TEST_DIR/pwned" ]
+    [ -z "$(ls -A "$TARGET_DIR")" ]
+}
+
+@test "integration: a file below a fold point of a symlinked package conflicts in each mode" {
+    mkdir -p "$TEST_DIR/ext/app" "$SOURCE_DIR/b/app"
+    echo "a" > "$TEST_DIR/ext/app/shared"
+    echo "b" > "$SOURCE_DIR/b/app/shared"
+    ln -s ../ext "$SOURCE_DIR/a"
+    "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -S a
+    [ -L "$TARGET_DIR/app" ]
+
+    local mode
+    for mode in "" --force --adopt; do
+        run "$STOW_SH" -G --no-xdg --no-folding $mode -d "$SOURCE_DIR" -t "$TARGET_DIR" -S b
+        [ "$status" -eq 1 ]
+        [[ "$output" == *"Conflict: both '$TEST_DIR/ext/app/shared' and '$SOURCE_DIR/b/app/shared' map to '$TARGET_DIR/app/shared'"* ]]
+        [ "$(readlink "$TARGET_DIR/app")" = "../ext/app" ]
+        [ ! -L "$TEST_DIR/ext/app/shared" ]
+        [ "$(cat "$TEST_DIR/ext/app/shared")" = "a" ]
+        [ "$(cat "$SOURCE_DIR/b/app/shared")" = "b" ]
+    done
+}
+
+@test "integration: a user symlink works beside a symlinked package" {
+    # The second symlink leads to a directory that holds the target
+    mkdir -p "$TEST_DIR/ext/app" "$TEST_DIR/ext-user" "$SOURCE_DIR/b/.config"
+    echo "a" > "$TEST_DIR/ext/app/rc"
+    echo "b" > "$SOURCE_DIR/b/.config/rc"
+    ln -s ../ext "$SOURCE_DIR/a"
+    ln -s .. "$SOURCE_DIR/up"
+    ln -s ../ext-user "$TARGET_DIR/.config"
+
+    run "$STOW_SH" -G --no-xdg --no-folding -d "$SOURCE_DIR" -t "$TARGET_DIR" -S b
+    [ "$status" -eq 0 ]
+    [ "$(cat "$TEST_DIR/ext-user/rc")" = "b" ]
+    [ -L "$TEST_DIR/ext-user/rc" ]
+}
+
+@test "integration: unstow and restow leave a user path at a variant that is not active" {
+    mkdir -p "$SOURCE_DIR"/pkg/dir##no "$TARGET_DIR/dir"
+    echo "v" | tee "$SOURCE_DIR"/pkg/{.rc##os.nonexistent,.link##no,dir##no/file} > /dev/null
+    echo "z" > "$SOURCE_DIR/pkg/z"
+    echo "user" | tee "$TARGET_DIR"/{.rc,dir/file} "$TEST_DIR/other" > /dev/null
+    ln -s ../other "$TARGET_DIR/.link"
+
+    local op
+    for op in -S -R -D; do
+        run "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" "$op" pkg
+        [ "$status" -eq 0 ]
+        [ ! -L "$TARGET_DIR/.rc" ]
+        [ "$(cat "$TARGET_DIR/.rc")" = "user" ]
+        [ "$(cat "$TARGET_DIR/dir/file")" = "user" ]
+        [ "$(readlink "$TARGET_DIR/.link")" = "../other" ]
+    done
+    [ ! -e "$TARGET_DIR/z" ]
+}
+
+@test "integration: unstow removes a link whose condition does not pass any more" {
+    mkdir -p "$SOURCE_DIR"/pkg/dir##no
+    echo "v" | tee "$SOURCE_DIR"/pkg/{.rc##no,dir##no/file} > /dev/null
+    ln -s "../dotfiles/pkg/.rc##no" "$TARGET_DIR/.rc"
+    ln -s "../dotfiles/pkg/dir##no" "$TARGET_DIR/dir"
+
+    run "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -D pkg
+    [ "$status" -eq 0 ]
+    [ -z "$(ls -A "$TARGET_DIR")" ]
+}
+
+@test "integration: unstow skips a user file at a variant that is active" {
+    mkdir -p "$SOURCE_DIR/pkg"
+    echo "a" > "$SOURCE_DIR/pkg/.rc##extension"
+    echo "b" > "$SOURCE_DIR/pkg/.rc##no"
+    echo "user" > "$TARGET_DIR/.rc"
+
+    run "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -D pkg
+    [ "$status" -eq 0 ]
+    [ "$(grep -cFx "~ skip $TARGET_DIR/.rc (not a link of pkg)" <<< "$output")" -eq 1 ]
+    [ "$(cat "$TARGET_DIR/.rc")" = "user" ]
+}
+
+@test "integration: the number of readlink processes does not grow with the links" {
+    mkdir -p "$SOURCE_DIR/pkg" "$TEST_DIR/shim"
+    touch "$SOURCE_DIR"/pkg/f{1..40} "$SOURCE_DIR/pkg/-f"
+    printf '#!/bin/sh\necho x >> "%s"\nexec "%s" "$@"\n' \
+        "$TEST_DIR/calls" "$(command -v readlink)" > "$TEST_DIR/shim/readlink"
+    chmod +x "$TEST_DIR/shim/readlink"
+    "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -S pkg
+
+    local op
+    for op in -S -R -D; do
+        : > "$TEST_DIR/calls"
+        PATH="$TEST_DIR/shim:$PATH" run "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" "$op" pkg
+        [ "$status" -eq 0 ]
+        [ "$(wc -l < "$TEST_DIR/calls")" -lt 15 ]
+    done
+    [ -z "$(ls -A "$TARGET_DIR")" ]
+}
+
+# ============================================================
+# Annotated entries in a folded directory
+# ============================================================
+
+# Set up a folded package: app/conf, committed if $1 is "git".
+_fold_app() {
+    mkdir -p "$SOURCE_DIR/pkg/app"
+    echo "conf" > "$SOURCE_DIR/pkg/app/conf"
+    if [[ "$1" == git ]]; then
+        git -C "$SOURCE_DIR" init -q
+        git -C "$SOURCE_DIR" add -A
+    fi
+    "$STOW_SH" --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -S pkg
+    [ -L "$TARGET_DIR/app" ]
+}
+
+@test "integration: an annotated file added to a fold point is linked, not evicted" {
+    local op repo state
+    for op in -S -R; do
+        for state in untracked tracked nogit; do
+            repo=git
+            [[ "$state" == nogit ]] && repo=nogit
+            _fold_app "$repo"
+            echo "local" > "$SOURCE_DIR/pkg/app/local##extension"
+            [[ "$state" == tracked ]] && git -C "$SOURCE_DIR" add -A
+
+            run "$STOW_SH" --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" "$op" pkg
+            [ "$status" -eq 0 ]
+            [[ "$output" != *evict* ]]
+            [ ! -L "$TARGET_DIR/app" ]
+            [ "$(ls -A "$TARGET_DIR/app")" = $'conf\nlocal' ]
+            [ "$(readlink "$TARGET_DIR/app/local")" = "../../dotfiles/pkg/app/local##extension" ]
+            [ -f "$SOURCE_DIR/pkg/app/local##extension" ]
+            rm -rf "$SOURCE_DIR" "$TARGET_DIR"
+            mkdir -p "$SOURCE_DIR" "$TARGET_DIR"
+        done
+    done
+}
+
+@test "integration: an annotated entry with a failed condition stays in the package" {
+    local op repo flag
+    for op in -S -R; do
+        for repo in git nogit; do
+            for flag in --no-xdg --no-folding; do
+                _fold_app "$repo"
+                mkdir -p "$SOURCE_DIR/pkg/app/d##no"
+                echo "x" > "$SOURCE_DIR/pkg/app/d##no/x"
+                echo "y" > "$SOURCE_DIR/pkg/app/y##no"
+
+                run "$STOW_SH" --no-xdg "$flag" -d "$SOURCE_DIR" -t "$TARGET_DIR" "$op" pkg
+                [ "$status" -eq 0 ]
+                [ ! -L "$TARGET_DIR/app" ]
+                [ "$(ls -A "$TARGET_DIR/app")" = "conf" ]
+                [ -f "$SOURCE_DIR/pkg/app/d##no/x" ]
+                [ -f "$SOURCE_DIR/pkg/app/y##no" ]
+                rm -rf "$SOURCE_DIR" "$TARGET_DIR"
+                mkdir -p "$SOURCE_DIR" "$TARGET_DIR"
+            done
+        done
+    done
+}
+
+@test "integration: application state beside annotated entries is evicted" {
+    _fold_app git
+    mkdir -p "$SOURCE_DIR/pkg/app/d##extension"
+    echo "x" > "$SOURCE_DIR/pkg/app/d##extension/x"
+    echo "state" > "$SOURCE_DIR/pkg/app/d##extension/state"
+    echo "state" > "$SOURCE_DIR/.gitignore"
+
+    run "$STOW_SH" --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -S pkg
+    [ "$status" -eq 0 ]
+    [ "$(ls -A "$TARGET_DIR/app")" = $'conf\nd' ]
+    [ -L "$TARGET_DIR/app/d/x" ]
+    [ ! -L "$TARGET_DIR/app/d/state" ]
+    [ "$(cat "$TARGET_DIR/app/d/state")" = "state" ]
+    [ ! -e "$SOURCE_DIR/pkg/app/d##extension/state" ]
+}
+
+@test "integration: state at the link path of an annotated file aborts with no change" {
+    _fold_app git
+    echo "state" > "$SOURCE_DIR/pkg/app/local"
+    echo "ours" > "$SOURCE_DIR/pkg/app/local##extension"
+    echo "local" > "$SOURCE_DIR/.gitignore"
+
+    run "$STOW_SH" --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -S pkg
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"no changes made"* ]]
+    [ -L "$TARGET_DIR/app" ]
+    [ "$(cat "$SOURCE_DIR/pkg/app/local")" = "state" ]
+}
+
+# ============================================================
+# Link paths in the source directory
+# ============================================================
+
+# Print each path below the test directory with its type, link content, and
+# file content.
+_snapshot() {
+    (cd "$TEST_DIR" && find . -path '*/.git' -prune -o -printf '%p %y %l\n' | sort \
+        && find . -path '*/.git' -prune -o -type f -exec md5sum {} + | sort)
+}
+
+@test "integration: no option creates a link in the source directory" {
+    mkdir -p "$SOURCE_DIR/a"
+    echo "content" > "$SOURCE_DIR/a/f"
+    local before opt
+    before="$(_snapshot)"
+
+    for opt in --force --adopt --no-folding; do
+        run "$STOW_SH" -G --no-xdg "$opt" -d "$SOURCE_DIR" -t "$SOURCE_DIR" .
+        [ "$status" -ne 0 ]
+        run "$STOW_SH" -G --no-xdg "$opt" -d "$SOURCE_DIR" -t "$SOURCE_DIR/a" -S a
+        [ "$status" -ne 0 ]
+        run "$STOW_SH" -G --no-xdg "$opt" -d "$SOURCE_DIR" -t "$SOURCE_DIR" -S a
+        [ "$status" -ne 0 ]
+        [ "$(_snapshot)" = "$before" ]
+    done
+}
+
+@test "integration: a package path that leads into the source directory is a conflict" {
+    local src="$TARGET_DIR/dots" before opt
+    mkdir -p "$src/a/dots/b" "$src/b"
+    echo "a" > "$src/a/dots/b/f"
+    echo "a" > "$src/a/top"
+
+    # The path is free first, and holds a file of package b then.
+    local round
+    for round in free taken; do
+        [[ "$round" == taken ]] && echo "b" > "$src/b/f"
+        before="$(_snapshot)"
+        for opt in --force --adopt --no-folding; do
+            run "$STOW_SH" -G --no-xdg "$opt" -d "$src" -t "$TARGET_DIR" -S a
+            [ "$status" -eq 1 ]
+            [[ "$output" == *"lies in the stow source directory or in a package"* ]]
+            [[ "$output" == *"no changes made"* ]]
+            [ "$(_snapshot)" = "$before" ]
+        done
+    done
+}
+
+@test "integration: a foreign symlink does not lead a link into the source directory" {
+    local src="$TARGET_DIR/dots" before
+    mkdir -p "$src/a/up/dots/b" "$src/b"
+    echo "a" > "$src/a/up/dots/b/f"
+    echo "b" > "$src/b/f"
+    ln -s . "$TARGET_DIR/up"
+    before="$(_snapshot)"
+
+    run "$STOW_SH" -G --no-xdg --force --no-folding -d "$src" -t "$TARGET_DIR" -S a
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"Conflict: '$TARGET_DIR/dots"*"lies in the stow source directory"* ]]
+    [ "$(_snapshot)" = "$before" ]
+}
+
+@test "integration: no link goes into a package outside the source directory" {
+    mkdir -p "$TARGET_DIR/ext/b" "$SOURCE_DIR/a/ext/b"
+    echo "b" > "$TARGET_DIR/ext/b/f"
+    echo "a" > "$SOURCE_DIR/a/ext/b/f"
+    ln -s ../home/ext/b "$SOURCE_DIR/b"
+
+    run "$STOW_SH" -G --no-xdg --force -d "$SOURCE_DIR" -t "$TARGET_DIR" -S a
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"lies in the stow source directory or in a package"* ]]
+    [ "$(cat "$TARGET_DIR/ext/b/f")" = "b" ]
+}
+
+@test "integration: a source directory inside the target works, also beside its path" {
+    local src="$TARGET_DIR/x/dots"
+    mkdir -p "$src/a/x/dots-extra"
+    echo "1" > "$src/a/x/rc"
+    echo "2" > "$src/a/x/dots-extra/f"
+
+    run "$STOW_SH" -G --no-xdg -d "$src" -t "$TARGET_DIR" -S a
+    [ "$status" -eq 0 ]
+    [ "$(readlink "$TARGET_DIR/x/rc")" = "dots/a/x/rc" ]
+    [ "$(cat "$TARGET_DIR/x/dots-extra/f")" = "2" ]
+}
+
+# ============================================================
+# Dangling links into the package
+# ============================================================
+
+@test "integration: a directory takes the place of an annotated file that is stowed" {
+    local op flag
+    for op in -S -R; do
+        for flag in --no-folding --no-xdg; do
+            mkdir -p "$SOURCE_DIR/pkg"
+            echo "x" > "$SOURCE_DIR/pkg/tool##extension"
+            "$STOW_SH" -G --no-xdg --no-folding -d "$SOURCE_DIR" -t "$TARGET_DIR" -S pkg
+            [ -L "$TARGET_DIR/tool" ]
+            rm "$SOURCE_DIR/pkg/tool##extension"
+            mkdir -p "$SOURCE_DIR/pkg/tool"
+            echo "f" > "$SOURCE_DIR/pkg/tool/f"
+            # An annotated sibling keeps the directory from a fold.
+            echo "g" > "$SOURCE_DIR/pkg/tool/g##extension"
+
+            run "$STOW_SH" -G --no-xdg "$flag" -d "$SOURCE_DIR" -t "$TARGET_DIR" "$op" pkg
+            [ "$status" -eq 0 ]
+            [ ! -L "$TARGET_DIR/tool" ]
+            [ "$(readlink "$TARGET_DIR/tool/f")" = "../../dotfiles/pkg/tool/f" ]
+            [ "$(cat "$TARGET_DIR/tool/g")" = "g" ]
+            [ -z "$(find "$TARGET_DIR" -xtype l)" ]
+            rm -rf "$SOURCE_DIR/pkg" "$TARGET_DIR"
+            mkdir -p "$TARGET_DIR"
+        done
+    done
+}
+
+@test "integration: a foreign dangling symlink above a link path is a conflict" {
+    mkdir -p "$SOURCE_DIR/pkg/tool"
+    echo "f" > "$SOURCE_DIR/pkg/tool/f"
+    ln -s /nowhere "$TARGET_DIR/tool"
+
+    run "$STOW_SH" -G --no-xdg --no-folding -d "$SOURCE_DIR" -t "$TARGET_DIR" -S pkg
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"Conflict: '$TARGET_DIR/tool' is not a directory"* ]]
+    [ "$(readlink "$TARGET_DIR/tool")" = "/nowhere" ]
+}
+
+# ============================================================
+# One package under two actions
+# ============================================================
+
+@test "integration: an unstow after a restow of a package frees its paths" {
+    local c="$SOURCE_DIR/c" a="$SOURCE_DIR/a" state flag shape
+    for shape in file fold under foreign; do
+        for state in fresh stowed; do
+            for flag in --no-xdg --no-folding; do
+                rm -rf "$SOURCE_DIR" "$TARGET_DIR" "$TEST_DIR/ext"
+                mkdir -p "$a" "$c/d" "$TARGET_DIR"
+                case "$shape" in
+                    file) echo "c" > "$c/rc"; echo "a" > "$a/rc" ;;
+                    fold) echo "c" > "$c/d/x"; mkdir "$a/d"; echo "a" > "$a/d/x" ;;
+                    # The directory of package c is a file of package a.
+                    under) echo "c" > "$c/d/x"; echo "c" > "$c/d/y##extension"; echo "a" > "$a/d" ;;
+                    foreign)
+                        mkdir -p "$TARGET_DIR/real" "$a/d"
+                        ln -s real "$TARGET_DIR/d"
+                        echo "keep" > "$TARGET_DIR/real/keep"
+                        echo "c" > "$c/d/x"; echo "c" > "$c/d/y##extension"
+                        echo "a" > "$a/d/x"; echo "a" > "$a/d/y##extension"
+                        ;;
+                esac
+                [[ "$state" == fresh ]] \
+                    || "$STOW_SH" -G --no-xdg "$flag" -d "$SOURCE_DIR" -t "$TARGET_DIR" -S c
+
+                run "$STOW_SH" -G --no-xdg "$flag" -d "$SOURCE_DIR" -t "$TARGET_DIR" -R c -D c -S a
+                echo "$shape $state $flag: $output"
+                [ "$status" -eq 0 ]
+                [ -z "$(find -L "$TARGET_DIR" -type f -exec grep -l '^c$' {} +)" ]
+                [ -z "$(find "$TARGET_DIR" -xtype l)" ]
+                [ -n "$(find -L "$TARGET_DIR" -type f -exec grep -l '^a$' {} +)" ]
+            done
+        done
+    done
+}
+
+@test "integration: a released path still belongs to the other package that claims it" {
+    mkdir -p "$SOURCE_DIR"/{a,b,c}/d
+    echo "a" > "$SOURCE_DIR/a/d/x"
+    echo "b" > "$SOURCE_DIR/b/d/x"
+    echo "c" > "$SOURCE_DIR/c/d/y"
+
+    run "$STOW_SH" -G --no-xdg --no-folding -d "$SOURCE_DIR" -t "$TARGET_DIR" -R c b -D c -S a
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"Conflict: both '$SOURCE_DIR/b/d/x' and '$SOURCE_DIR/a/d/x' map to"* ]]
+    [ -z "$(ls -A "$TARGET_DIR")" ]
+}
+
+# ============================================================
+# Directories without write permission
+# ============================================================
+
+@test "integration: a parent without write permission aborts with no change" {
+    [[ $EUID -eq 0 ]] && skip "root can write to each directory"
+    local locked="$TARGET_DIR/locked" op mode opt before
+    mkdir -p "$SOURCE_DIR/pkg/locked/new" "$locked/new"
+    echo "1" > "$SOURCE_DIR/pkg/first"
+    echo "2" > "$SOURCE_DIR/pkg/locked/f"
+    echo "3" > "$SOURCE_DIR/pkg/locked/new/g"
+
+    # Create: the parent exists, or is a directory below one that exists.
+    for mode in 555 666; do
+        for op in -S -R; do
+            chmod "$mode" "$locked"
+            run "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" "$op" pkg
+            chmod 755 "$locked"
+            [ "$status" -eq 1 ]
+            [[ "$output" == *"no permission to change the entries of '$locked'"* ]]
+            [[ "$output" == *"no changes made"* ]]
+            [ ! -L "$TARGET_DIR/first" ]
+        done
+    done
+
+    # Replace a file of the user.
+    echo "user" > "$locked/f"
+    chmod 555 "$locked"
+    for opt in --force --adopt; do
+        run "$STOW_SH" -G --no-xdg "$opt" -d "$SOURCE_DIR" -t "$TARGET_DIR" -S pkg
+        [ "$status" -eq 1 ]
+        [[ "$output" == *"no changes made"* ]]
+        [ ! -L "$TARGET_DIR/first" ]
+    done
+    chmod 755 "$locked"
+    rm "$locked/f"
+
+    # Delete, and leave a link that is correct already.
+    "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -S pkg
+    before="$(_snapshot)"
+    chmod 555 "$locked"
+    run "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -S pkg
+    [ "$status" -eq 0 ]
+    for op in -D -R; do
+        run "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" "$op" pkg
+        [ "$status" -eq 1 ]
+        [[ "$output" == *"no changes made"* ]]
+    done
+    chmod 755 "$locked"
+    [ "$(_snapshot)" = "$before" ]
+}
+
+@test "integration: a stale fold point without write permission aborts with no change" {
+    [[ $EUID -eq 0 ]] && skip "root can write to each directory"
+    local locked before
+    mkdir -p "$SOURCE_DIR/pkg/up/app" "$TARGET_DIR/up"
+    git -C "$SOURCE_DIR" init -q
+    echo "conf" > "$SOURCE_DIR/pkg/up/app/conf"
+    echo "rc" > "$SOURCE_DIR/pkg/a-rc"
+    echo "state" > "$SOURCE_DIR/.gitignore"
+    "$STOW_SH" --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -S pkg
+    [ -L "$TARGET_DIR/up/app" ]
+    rm "$TARGET_DIR/a-rc"
+    echo "state" > "$SOURCE_DIR/pkg/up/app/state"
+    before="$(_snapshot)"
+
+    # The parent of the fold point, then the package directory that it serves.
+    for locked in "$TARGET_DIR/up" "$SOURCE_DIR/pkg/up/app"; do
+        chmod 555 "$locked"
+        run "$STOW_SH" --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -S pkg
+        chmod 755 "$locked"
+        [ "$status" -eq 1 ]
+        [[ "$output" == *"no changes made"* ]]
+        [ "$(_snapshot)" = "$before" ]
+    done
+
+    run "$STOW_SH" --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -S pkg
+    [ "$status" -eq 0 ]
+    [ "$(cat "$TARGET_DIR/up/app/state")" = "state" ]
+}
+
+@test "integration: a link of the user to a planned directory does not evict its files" {
+    local flag
+    mkdir -p "$SOURCE_DIR/pkg/e" "$SOURCE_DIR/pkg/x"
+    git -C "$SOURCE_DIR" init -q
+    echo "e" > "$SOURCE_DIR/pkg/e/f"
+    echo "x" > "$SOURCE_DIR/pkg/x/f"
+    echo "state" | tee "$SOURCE_DIR/.gitignore" > "$SOURCE_DIR/pkg/x/state"
+
+    for flag in --evict --no-evict; do
+        rm -rf "$TARGET_DIR"
+        mkdir -p "$TARGET_DIR"
+        ln -s ../dotfiles/pkg/e "$TARGET_DIR/x"
+        run "$STOW_SH" --no-xdg "$flag" -d "$SOURCE_DIR" -t "$TARGET_DIR" -S pkg
+        [ "$status" -eq 0 ]
+        [ -f "$SOURCE_DIR/pkg/e/f" ]
+        [ "$(cat "$TARGET_DIR/e/f")" = "e" ]
+        [ "$(readlink "$TARGET_DIR/x/f")" = "../../dotfiles/pkg/x/f" ]
+    done
+}
+
+@test "integration: a symlinked package is reported under its own name" {
+    local op word
+    mkdir -p "$TEST_DIR/out"
+    echo "rc" > "$TEST_DIR/out/.rc"
+    ln -s ../out "$SOURCE_DIR/p"
+
+    for op in -S -R -D; do
+        case "$op" in -S) word=stow ;; -R) word=restow ;; -D) word=unstow ;; esac
+        # A trailing slash is no part of the name.
+        run "$STOW_SH" -G --no-xdg -n -d "$SOURCE_DIR" -t "$TARGET_DIR" "$op" p/
+        [ "$status" -eq 0 ]
+        [[ "$output" == *" $word p (1 targets)"* ]]
+        run "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" "$op" p
+        [ "$status" -eq 0 ]
+        [[ "$output" == *" $word p (1 targets)"* ]]
+        [[ "$output" != *"$word out"* ]]
+    done
+    [ ! -e "$TARGET_DIR/.rc" ]
+}
+
+@test "integration: self-stow is reported under the name of the source directory" {
+    echo "rc" > "$SOURCE_DIR/.rc"
+    run "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR"
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"+ stow dotfiles (1 targets)"* ]]
+}
+
+@test "integration: an unfold where each condition fails leaves no empty directory" {
+    local op
+    for op in -S -R; do
+        rm -rf "$SOURCE_DIR" "$TARGET_DIR"
+        mkdir -p "$SOURCE_DIR/pkg/up/d/sub" "$TARGET_DIR/up"
+        # Stow runs with git, restow without it.
+        [[ "$op" == -R ]] || git -C "$SOURCE_DIR" init -q
+        echo "f" > "$SOURCE_DIR/pkg/up/d/f"
+        echo "g" > "$SOURCE_DIR/pkg/up/d/sub/g"
+        echo "keep" > "$TARGET_DIR/up/keep"
+        "$STOW_SH" --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -S pkg
+        [ -L "$TARGET_DIR/up/d" ]
+        mv "$SOURCE_DIR/pkg/up/d/f" "$SOURCE_DIR/pkg/up/d/f##no"
+        mv "$SOURCE_DIR/pkg/up/d/sub/g" "$SOURCE_DIR/pkg/up/d/sub/g##no"
+
+        run "$STOW_SH" --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" "$op" pkg
+        [ "$status" -eq 0 ]
+        [ ! -e "$TARGET_DIR/up/d" ]
+        [ ! -L "$TARGET_DIR/up/d" ]
+        [ "$(cat "$TARGET_DIR/up/keep")" = "keep" ]
+        [ -f "$SOURCE_DIR/pkg/up/d/f##no" ]
+        [ -f "$SOURCE_DIR/pkg/up/d/sub/g##no" ]
+    done
+}
+
+@test "integration: an unfold with one true condition keeps its directory" {
+    mkdir -p "$SOURCE_DIR/pkg/d"
+    echo "f" > "$SOURCE_DIR/pkg/d/f"
+    echo "g" > "$SOURCE_DIR/pkg/d/g"
+    "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -S pkg
+    mv "$SOURCE_DIR/pkg/d/f" "$SOURCE_DIR/pkg/d/f##no"
+
+    run "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -S pkg
+    [ "$status" -eq 0 ]
+    [ "$(cat "$TARGET_DIR/d/g")" = "g" ]
+    [ ! -e "$TARGET_DIR/d/f" ]
+}
+
+@test "integration: an empty directory of the user stays when no condition passes" {
+    mkdir -p "$SOURCE_DIR/pkg/d" "$TARGET_DIR/d"
+    echo "f" > "$SOURCE_DIR/pkg/d/f##no"
+
+    run "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -S pkg
+    [ "$status" -eq 0 ]
+    [ -d "$TARGET_DIR/d" ]
+}
+
+@test "integration: another package takes the path of an unfold without an entry" {
+    # Package a makes room in the restow phase, and b links a file there.
+    mkdir -p "$SOURCE_DIR/a/d" "$SOURCE_DIR/b"
+    echo "f" > "$SOURCE_DIR/a/d/f"
+    echo "b" > "$SOURCE_DIR/b/d"
+    "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -S a
+    mv "$SOURCE_DIR/a/d/f" "$SOURCE_DIR/a/d/f##no"
+
+    run "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -R a -S b
+    [ "$status" -eq 0 ]
+    [ "$(cat "$TARGET_DIR/d")" = "b" ]
+}
+
+@test "integration: unstow removes a fold point whose directory is fully filtered" {
+    local before
+    mkdir -p "$SOURCE_DIR/pkg/up/d" "$SOURCE_DIR/other/up"
+    echo "f" > "$SOURCE_DIR/pkg/up/d/f"
+    echo "o" > "$SOURCE_DIR/other/up/o"
+    "$STOW_SH" -G --no-xdg --no-folding -d "$SOURCE_DIR" -t "$TARGET_DIR" -S other
+    "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -S pkg
+    [ -L "$TARGET_DIR/up/d" ]
+    # The application state is reachable through the fold point only.
+    echo "state" > "$TARGET_DIR/up/d/state"
+    echo "up/d" > "$SOURCE_DIR/pkg/.stowignore"
+    before="$(_snapshot)"
+
+    run "$STOW_SH" -G --no-xdg -n -d "$SOURCE_DIR" -t "$TARGET_DIR" -D pkg
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"WOULD unlink $TARGET_DIR/up/d"* ]]
+    [[ "$output" == *"stay in the package at '$SOURCE_DIR/pkg/up/d'"* ]]
+    [ "$(_snapshot)" = "$before" ]
+
+    run "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -D pkg
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"- $TARGET_DIR/up/d"* ]]
+    [ "$(grep -c "stay in the package" <<< "$output")" -eq 1 ]
+    [ ! -L "$TARGET_DIR/up/d" ]
+    [ "$(cat "$TARGET_DIR/up/o")" = "o" ]
+    [ "$(cat "$SOURCE_DIR/pkg/up/d/state")" = "state" ]
+    [ "$(cat "$SOURCE_DIR/pkg/up/d/f")" = "f" ]
+}
+
+@test "integration: unstow makes room with a fully filtered fold point" {
+    mkdir -p "$SOURCE_DIR/a/d" "$SOURCE_DIR/b"
+    echo "f" > "$SOURCE_DIR/a/d/f"
+    echo "b" > "$SOURCE_DIR/b/d"
+    "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -S a
+    echo "d" > "$SOURCE_DIR/a/.stowignore"
+
+    run "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -D a -S b
+    [ "$status" -eq 0 ]
+    [ "$(cat "$TARGET_DIR/d")" = "b" ]
+}
+
+@test "integration: unstow leaves a link of the user beside a fully filtered directory" {
+    mkdir -p "$SOURCE_DIR/pkg/d" "$SOURCE_DIR/pkg/e"
+    echo "d" > "$SOURCE_DIR/pkg/d/f"
+    echo "e" > "$SOURCE_DIR/pkg/e/f"
+    printf 'd\ne\n' > "$SOURCE_DIR/pkg/.stowignore"
+    # The link name d belongs to another directory of the package.
+    ln -s ../dotfiles/pkg/e "$TARGET_DIR/d"
+
+    run "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -D pkg
+    [ "$status" -eq 0 ]
+    [ "$(readlink "$TARGET_DIR/d")" = "../dotfiles/pkg/e" ]
+}
+
+@test "integration: unstow removes the stale fold point that a restow of the run keeps" {
+    mkdir -p "$SOURCE_DIR/pkg/d"
+    echo "f" > "$SOURCE_DIR/pkg/d/f"
+    echo "g" > "$SOURCE_DIR/pkg/d/g"
+    "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -S pkg
+    echo "g" > "$SOURCE_DIR/pkg/.stowignore"
+
+    run "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -R pkg -D pkg
+    [ "$status" -eq 0 ]
+    [ ! -L "$TARGET_DIR/d" ]
+    [ -f "$SOURCE_DIR/pkg/d/g" ]
+}
+
+@test "integration: a run reads the argument state without a getter" {
+    local root="$TEST_DIR/root" name
+    mkdir -p "$root" "$SOURCE_DIR/a" "$SOURCE_DIR/b" "$SOURCE_DIR/c"
+    cp -r "$BATS_TEST_DIRNAME/../bin" "$BATS_TEST_DIRNAME/../src" "$BATS_TEST_DIRNAME/../conditions.d" "$root/"
+    # Each getter of the copy leaves a mark, then runs.
+    while IFS= read -r name; do
+        sed -i "s|^$name() { |&echo $name >> '$TEST_DIR/calls'; |" "$root/src/args.sh"
+    done < <(grep -o '^stow_sh::get_[a-z_]*' "$root/src/args.sh")
+    [ "$(grep -c "$TEST_DIR/calls" "$root/src/args.sh")" -gt 5 ]
+    for name in a b c; do echo "$name" > "$SOURCE_DIR/$name/$name"; done
+
+    "$root/bin/stow.sh" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -S a b
+    run "$root/bin/stow.sh" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -S c -D a -R b
+    [ "$status" -eq 0 ]
+    [ ! -e "$TARGET_DIR/a" ]
+    [ "$(cat "$TARGET_DIR/b" "$TARGET_DIR/c")" = $'b\nc' ]
+    [ ! -e "$TEST_DIR/calls" ]
+}
+
+# ============================================================
+# Split of another package's fold point
+# ============================================================
+
+# Set up package a, folded at app, and package b with files in app too.
+_fold_shared() {
+    mkdir -p "$SOURCE_DIR/a/app/sub" "$SOURCE_DIR/a/app/both" "$SOURCE_DIR/b/app/both"
+    echo "a" | tee "$SOURCE_DIR/a/app/a" "$SOURCE_DIR/a/app/both/a" > "$SOURCE_DIR/a/app/sub/a"
+    echo "b" | tee "$SOURCE_DIR/b/app/b" > "$SOURCE_DIR/b/app/both/b"
+    "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -S a
+    [ "$(readlink "$TARGET_DIR/app")" = "../dotfiles/a/app" ]
+}
+
+@test "integration: a fold point of another package splits in each mode" {
+    local mode op src_before before
+    _fold_shared
+    src_before="$(find "$SOURCE_DIR" -printf '%P %y %l\n' | sort)"
+
+    for op in -S -R; do
+        for mode in "" --force --adopt; do
+            rm -rf "$TARGET_DIR"
+            mkdir "$TARGET_DIR"
+            "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -S a
+            before="$(_snapshot)"
+
+            run "$STOW_SH" -G --no-xdg -n $mode -d "$SOURCE_DIR" -t "$TARGET_DIR" "$op" b
+            [ "$status" -eq 0 ]
+            [ "$(grep -c "WOULD unfold $TARGET_DIR/app (shared fold point)" <<< "$output")" -eq 1 ]
+            [[ "$output" == *"WOULD link $TARGET_DIR/app/a -> ../../dotfiles/a/app/a"* ]]
+            [[ "$output" == *"WOULD link $TARGET_DIR/app/b -> ../../dotfiles/b/app/b"* ]]
+            [ "$(_snapshot)" = "$before" ]
+
+            run "$STOW_SH" -G --no-xdg $mode -d "$SOURCE_DIR" -t "$TARGET_DIR" "$op" b
+            [ "$status" -eq 0 ]
+            [ ! -L "$TARGET_DIR/app" ]
+            [ "$(readlink "$TARGET_DIR/app/a")" = "../../dotfiles/a/app/a" ]
+            [ "$(readlink "$TARGET_DIR/app/sub")" = "../../dotfiles/a/app/sub" ]
+            [ "$(cat "$TARGET_DIR/app/b" "$TARGET_DIR/app/both/a" "$TARGET_DIR/app/both/b")" = $'b\na\nb' ]
+            [ "$(find "$SOURCE_DIR" -printf '%P %y %l\n' | sort)" = "$src_before" ]
+        done
+    done
+}
+
+@test "integration: an unstow after a split leaves the links of the other package" {
+    _fold_shared
+    "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -S b
+    cp -a "$TARGET_DIR" "$TEST_DIR/split"
+
+    run "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -D a
+    [ "$status" -eq 0 ]
+    [ "$(cat "$TARGET_DIR/app/b" "$TARGET_DIR/app/both/b")" = $'b\nb' ]
+    [ "$(find "$TARGET_DIR" -type l | wc -l)" -eq 2 ]
+    run "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -D b
+    [ "$status" -eq 0 ]
+    [ -z "$(ls -A "$TARGET_DIR")" ]
+
+    rmdir "$TARGET_DIR"
+    mv "$TEST_DIR/split" "$TARGET_DIR"
+    run "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -D b
+    [ "$status" -eq 0 ]
+    [ "$(cat "$TARGET_DIR/app/a" "$TARGET_DIR/app/both/a" "$TARGET_DIR/app/sub/a")" = $'a\na\na' ]
+    [ -z "$(find "$TARGET_DIR" -xtype l)" ]
+    run "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -D a
+    [ "$status" -eq 0 ]
+    [ -z "$(ls -A "$TARGET_DIR")" ]
+}
+
+@test "integration: a split honours the names and conditions of the other package" {
+    mkdir -p "$SOURCE_DIR/a/dot-app" "$SOURCE_DIR/b/dot-app"
+    echo "a" > "$SOURCE_DIR/a/dot-app/rc"
+    echo "b" > "$SOURCE_DIR/b/dot-app/b"
+    "$STOW_SH" -G --no-xdg --dotfiles -d "$SOURCE_DIR" -t "$TARGET_DIR" -S a
+    [ -L "$TARGET_DIR/.app" ]
+    mv "$SOURCE_DIR/a/dot-app/rc" "$SOURCE_DIR/a/dot-app/dot-rc##extension.a"
+    echo "no" > "$SOURCE_DIR/a/dot-app/x##no"
+
+    run "$STOW_SH" -G --no-xdg --dotfiles -d "$SOURCE_DIR" -t "$TARGET_DIR" -S a b
+    [ "$status" -eq 0 ]
+    [ "$(readlink "$TARGET_DIR/.app/.rc")" = "../../dotfiles/a/dot-app/dot-rc##extension.a" ]
+    [ "$(cat "$TARGET_DIR/.app/b")" = "b" ]
+    [ "$(find "$TARGET_DIR/.app" -mindepth 1 | wc -l)" -eq 2 ]
+}
+
+@test "integration: a fold point with an entry that is not a target does not split" {
+    local entry mode before
+    _fold_shared
+    git -C "$SOURCE_DIR" init -q
+    echo "state" > "$SOURCE_DIR/.gitignore"
+
+    for entry in ignored gitignored symlink deep; do
+        rm -f "$SOURCE_DIR/a/.stowignore" "$SOURCE_DIR/a/app/"{x,state,lnk} "$SOURCE_DIR/a/app/sub/state"
+        case "$entry" in
+            ignored)
+                echo "x" > "$SOURCE_DIR/a/app/x"
+                echo "x" > "$SOURCE_DIR/a/.stowignore"
+                ;;
+            gitignored) echo "state" > "$SOURCE_DIR/a/app/state" ;;
+            symlink) ln -s a "$SOURCE_DIR/a/app/lnk" ;;
+            deep) echo "state" > "$SOURCE_DIR/a/app/sub/state" ;;
+        esac
+        before="$(_snapshot)"
+        for mode in "" --force --adopt; do
+            run "$STOW_SH" --no-xdg $mode -d "$SOURCE_DIR" -t "$TARGET_DIR" -S b
+            [ "$status" -eq 1 ]
+            [[ "$output" == *"Conflict: '$TARGET_DIR/app' is a fold point of another package (-> '$SOURCE_DIR/a/app'), and it cannot come apart"* ]]
+            [[ "$output" == *"no changes made"* ]]
+            [ "$(_snapshot)" = "$before" ]
+        done
+    done
+
+    # With both packages in the run, the eviction rules apply in each order.
+    for mode in "a b" "b a"; do
+        rm -rf "$TARGET_DIR"
+        mkdir "$TARGET_DIR"
+        ln -s ../dotfiles/a/app "$TARGET_DIR/app"
+        echo "state" > "$SOURCE_DIR/a/app/sub/state"
+        # shellcheck disable=SC2086
+        run "$STOW_SH" --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -S $mode
+        [ "$status" -eq 0 ]
+        [ "$(grep -c "evict" <<< "$output")" -eq 1 ]
+        [ ! -e "$SOURCE_DIR/a/app/sub/state" ]
+        [ "$(cat "$TARGET_DIR/app/sub/state" "$TARGET_DIR/app/sub/a" "$TARGET_DIR/app/b")" = $'state\na\nb' ]
+    done
+}
+
+@test "integration: a fold point of a symlinked package splits" {
+    mkdir -p "$TEST_DIR/ext/app" "$SOURCE_DIR/b/app"
+    echo "a" > "$TEST_DIR/ext/app/a"
+    echo "b" > "$SOURCE_DIR/b/app/b"
+    ln -s ../ext "$SOURCE_DIR/a"
+    "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -S a
+    [ -L "$TARGET_DIR/app" ]
+
+    run "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -S b
+    [ "$status" -eq 0 ]
+    [ "$(readlink "$TARGET_DIR/app/a")" = "../../ext/app/a" ]
+    [ "$(cat "$TARGET_DIR/app/b")" = "b" ]
+}
+
+@test "integration: three packages share one directory over three runs" {
+    local name
+    for name in a b c; do
+        mkdir -p "$SOURCE_DIR/$name/x/y"
+        echo "$name" > "$SOURCE_DIR/$name/x/y/$name"
+        run "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -S "$name"
+        [ "$status" -eq 0 ]
+    done
+    [ "$(cat "$TARGET_DIR"/x/y/*)" = $'a\nb\nc' ]
+    run "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -D b c a
+    [ "$status" -eq 0 ]
+    [ -z "$(ls -A "$TARGET_DIR")" ]
+}
+
+@test "integration: a directory without files does not clash in a split" {
+    _fold_shared
+    mkdir "$SOURCE_DIR/b/app/sub"
+
+    run "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -S b
+    [ "$status" -eq 0 ]
+    [ "$(cat "$TARGET_DIR/app/sub/a" "$TARGET_DIR/app/b")" = $'a\nb' ]
+    run "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -D b a
+    [ "$status" -eq 0 ]
+    [ -z "$(ls -A "$TARGET_DIR")" ]
+}
+
+@test "integration: a split does not drop a package whose condition fails in this run" {
+    local mode before
+    mkdir -p "$SOURCE_DIR/a/d##shell.zsh" "$SOURCE_DIR/b/d"
+    echo "x" > "$SOURCE_DIR/a/d##shell.zsh/x"
+    echo "y" > "$SOURCE_DIR/b/d/y"
+    SHELL=/bin/zsh "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -S a
+    [ -L "$TARGET_DIR/d" ]
+    before="$(_snapshot)"
+
+    for mode in "" --force --adopt; do
+        SHELL=/bin/bash run "$STOW_SH" -G --no-xdg $mode -d "$SOURCE_DIR" -t "$TARGET_DIR" -S b
+        [ "$status" -eq 1 ]
+        [[ "$output" == *"stow that package in the same run"* ]]
+        [ "$(_snapshot)" = "$before" ]
+    done
+
+    # The condition passes: the split serves the same files.
+    SHELL=/bin/zsh run "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -S b
+    [ "$status" -eq 0 ]
+    [ "$(cat "$TARGET_DIR/d/x" "$TARGET_DIR/d/y")" = $'x\ny' ]
+}
+
+@test "integration: a split does not rename the files of a package outside the run" {
+    local before
+    mkdir -p "$SOURCE_DIR/a/d/sub" "$SOURCE_DIR/b/d"
+    echo "x" > "$SOURCE_DIR/a/d/dot-x"
+    echo "s" > "$SOURCE_DIR/a/d/sub/s"
+    echo "y" > "$SOURCE_DIR/b/d/y"
+    "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -S a
+    before="$(_snapshot)"
+
+    run "$STOW_SH" -G --no-xdg --dotfiles -d "$SOURCE_DIR" -t "$TARGET_DIR" -S b
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"stow that package in the same run"* ]]
+    [ "$(_snapshot)" = "$before" ]
+
+    # An annotation strips a name too, also if its condition passes.
+    mv "$SOURCE_DIR/a/d/dot-x" "$SOURCE_DIR/a/d/x##extension"
+    before="$(_snapshot)"
+    run "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -S b
+    [ "$status" -eq 1 ]
+    [ "$(_snapshot)" = "$before" ]
+
+    # A run that names both packages applies its own rules to both.
+    run "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -S b a
+    [ "$status" -eq 0 ]
+    [ "$(cat "$TARGET_DIR/d/x" "$TARGET_DIR/d/sub/s" "$TARGET_DIR/d/y")" = $'x\ns\ny' ]
+}
+
+@test "integration: a symlinked XDG directory of the user stays in each mode" {
+    local mode
+    mkdir -p "$SOURCE_DIR/a/.config/d" "$TEST_DIR/ext"
+    echo "x" > "$SOURCE_DIR/a/.config/d/x"
+    echo "keep" > "$TEST_DIR/ext/keep"
+
+    for mode in "" --force --adopt; do
+        rm -rf "$TARGET_DIR" "$TEST_DIR/ext/d"
+        mkdir "$TARGET_DIR"
+        ln -s ../ext "$TARGET_DIR/.config"
+        XDG_CONFIG_HOME="$TARGET_DIR/.config" \
+            run "$STOW_SH" -G $mode -d "$SOURCE_DIR" -t "$TARGET_DIR" -S a
+        [ "$status" -eq 0 ]
+        [ "$(readlink "$TARGET_DIR/.config")" = "../ext" ]
+        [ "$(readlink "$TEST_DIR/ext/d")" = "../dotfiles/a/.config/d" ]
+        [ "$(cat "$TARGET_DIR/.config/d/x" "$TARGET_DIR/.config/keep")" = $'x\nkeep' ]
+    done
+}
+
+@test "integration: an unstow leaves the links of a package outside the run" {
+    local names before
+    # A link, a fold point, and a directory of which each package has a part.
+    mkdir -p "$SOURCE_DIR"/{a,b}/{d,e}
+    for names in a b; do
+        echo "$names" | tee "$SOURCE_DIR/$names/"{x,d/x,"e/$names",e/z} > /dev/null
+    done
+    mkdir "$TARGET_DIR/e"
+    echo "user" > "$TARGET_DIR/e/user"
+    "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -S b
+    [ -L "$TARGET_DIR/d" ]
+    before="$(_snapshot)"
+
+    run "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -D a
+    [ "$status" -eq 0 ]
+    [ "$(_snapshot)" = "$before" ]
+
+    for names in "a b" "b a"; do
+        # shellcheck disable=SC2086
+        run "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -D $names
+        [ "$status" -eq 0 ]
+        [ "$(find "$TARGET_DIR" -mindepth 1 -printf '%P\n' | sort)" = $'e\ne/user' ]
+        "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -S b
+    done
+
+    # A link that is not at its own path is a link of the user.
+    ln -sfn ../dotfiles/b "$TARGET_DIR/d"
+    run "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -D a
+    [ "$status" -eq 0 ]
+    [ "$(readlink "$TARGET_DIR/d")" = "../dotfiles/b" ]
+    ln -sfn ../dotfiles/b/d "$TARGET_DIR/d"
+    ln -sfn ../dotfiles/b/d/x "$TARGET_DIR/x"
+    run "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -D a
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"~ skip $TARGET_DIR/x (not a link of a)"* ]]
+    [ "$(readlink "$TARGET_DIR/x")" = "../dotfiles/b/d/x" ]
+}
+
+@test "integration: a directory without files yields to a fold point of another package" {
+    local names
+    mkdir -p "$SOURCE_DIR/a/d/links" "$SOURCE_DIR/b/d/links"
+    echo "f" > "$SOURCE_DIR/a/d/links/f"
+    echo "q" > "$SOURCE_DIR/a/d/q"
+    echo "z" > "$SOURCE_DIR/b/d/z"
+    ln -s ../z "$SOURCE_DIR/b/d/links/l"
+
+    # The two packages in one run, and in two.
+    for names in "a b" "a"; do
+        rm -rf "$TARGET_DIR"
+        mkdir -p "$TARGET_DIR/d"
+        echo "user" > "$TARGET_DIR/d/user"
+        # shellcheck disable=SC2086
+        "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -S $names
+        run "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -S b
+        [ "$status" -eq 0 ]
+        [ "$(cat "$TARGET_DIR/d/links/f" "$TARGET_DIR/d/q" "$TARGET_DIR/d/z")" = $'f\nq\nz' ]
+    done
+    [ "$(readlink "$TARGET_DIR/d/links")" = "../../dotfiles/a/d/links" ]
+}
+
+@test "integration: unstow removes the links of files that the filter removes" {
+    local before
+    # up/d folds, up/e does not. The user keeps files beside both.
+    mkdir -p "$SOURCE_DIR/a/up/d" "$SOURCE_DIR/b/up" "$TARGET_DIR/up/d"
+    echo "a" | tee "$SOURCE_DIR/a/"{x,y,z,up/d/x,"up/d/y##extension"} > /dev/null
+    echo "b" > "$SOURCE_DIR/b/up/b"
+    echo "user" > "$TARGET_DIR/up/d/user"
+    ln -s x "$SOURCE_DIR/a/up/d/lnk"
+    ln -s gone "$SOURCE_DIR/a/up/d/dangling"
+    "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -S a b
+    printf 'x\ny*\n' > "$SOURCE_DIR/a/.stowignore"
+    # Links of the user: to the same file in another form, and to another file.
+    ln -sfn "$SOURCE_DIR/a/x" "$TARGET_DIR/x"
+    before="$(_snapshot)"
+
+    run "$STOW_SH" -G --no-xdg -n -d "$SOURCE_DIR" -t "$TARGET_DIR" -D a
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"WOULD unlink $TARGET_DIR/y"* ]]
+    [[ "$output" == *"WOULD unlink $TARGET_DIR/up/d/y"* ]]
+    [ "$(_snapshot)" = "$before" ]
+
+    run "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -D a
+    [ "$status" -eq 0 ]
+    [ "$(cd "$TARGET_DIR" && find . -mindepth 1 | sort)" = $'./up\n./up/b\n./up/d\n./up/d/user\n./x' ]
+    [ "$(cat "$TARGET_DIR/up/b")" = "b" ]
+}
+
+@test "integration: unstow removes the symlinks that an auto-unfold linked" {
+    mkdir -p "$SOURCE_DIR/a/d" "$TARGET_DIR/d"
+    echo "x" > "$SOURCE_DIR/a/d/x"
+    echo "user" > "$TARGET_DIR/d/user"
+    # The entry leads out of the package, and one has an annotation.
+    ln -s ../../../home/d/user "$SOURCE_DIR/a/d/lnk"
+    ln -s x "$SOURCE_DIR/a/d/lnk##no"
+    "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -S a
+    [ "$(readlink "$TARGET_DIR/d/lnk")" = "../../dotfiles/a/d/lnk" ]
+    [ -L "$TARGET_DIR/d/lnk##no" ]
+
+    run "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -D a
+    [ "$status" -eq 0 ]
+    [ "$(ls -A "$TARGET_DIR/d")" = "user" ]
+
+    # The same in a run that restows the package first.
+    "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -S a
+    run "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -R a -D a
+    [ "$status" -eq 0 ]
+    [ "$(ls -A "$TARGET_DIR/d")" = "user" ]
+}
+
+@test "integration: unstow with a one-off filter removes the matching links too" {
+    mkdir -p "$SOURCE_DIR/a" "$SOURCE_DIR/b"
+    echo "a" | tee "$SOURCE_DIR/a/x" > "$SOURCE_DIR/a/y"
+    echo "b" > "$SOURCE_DIR/b/x"
+    "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -S a
+
+    # The filtered path is free for b in the same run, as the pre-flight shows.
+    run "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -D a -S b
+    [ "$status" -eq 0 ]
+    "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -D b -S a
+    run "$STOW_SH" -G --no-xdg -I x -d "$SOURCE_DIR" -t "$TARGET_DIR" -D a
+    [ "$status" -eq 0 ]
+    [ -z "$(ls -A "$TARGET_DIR")" ]
+}
+
+@test "integration: unstow sweeps below a symlinked directory of the user" {
+    local dest before
+    mkdir -p "$SOURCE_DIR/a/.config/d" "$SOURCE_DIR/a/.config/both"
+    echo "x" | tee "$SOURCE_DIR/a/.config/d/x" "$SOURCE_DIR/a/.config/both/x" > "$SOURCE_DIR/a/.config/f"
+    ln -s x "$SOURCE_DIR/a/.config/both/lnk"
+
+    # The directory lies outside the target, and below it.
+    for dest in ../ext real; do
+        rm -rf "$TARGET_DIR" "$TEST_DIR/ext" "$SOURCE_DIR/a/.stowignore"
+        mkdir -p "$TARGET_DIR"
+        ln -s "$dest" "$TARGET_DIR/.config"
+        mkdir -p "$TARGET_DIR/$dest/both"
+        echo "user" > "$TARGET_DIR/$dest/both/user"
+        before="$(_snapshot)"
+        XDG_CONFIG_HOME="$TARGET_DIR/.config" "$STOW_SH" -G -d "$SOURCE_DIR" -t "$TARGET_DIR" -S a
+        [ -L "$TARGET_DIR/$dest/d" ]
+        [ -L "$TARGET_DIR/$dest/both/lnk" ]
+
+        echo ".config" > "$SOURCE_DIR/a/.stowignore"
+        run "$STOW_SH" -G -d "$SOURCE_DIR" -t "$TARGET_DIR" -D a
+        [ "$status" -eq 0 ]
+        rm "$SOURCE_DIR/a/.stowignore"
+        [ "$(_snapshot)" = "$before" ]
+    done
+}
+
+@test "integration: the sweep of an unstow stays out of the source directory" {
+    local dest before
+    # The user links a directory of package a to package b, and to a directory
+    # that holds the source directory.
+    mkdir -p "$SOURCE_DIR/a/d/dotfiles/b" "$SOURCE_DIR/b"
+    echo "a" | tee "$SOURCE_DIR/a/d/g" > "$SOURCE_DIR/a/d/dotfiles/b/f"
+    echo "b" > "$SOURCE_DIR/b/keep"
+    # The content is what stow writes for an entry of a, through each link.
+    ln -s ../a/d/g "$SOURCE_DIR/b/g"
+    ln -s ../a/d/dotfiles/b/f "$SOURCE_DIR/b/f"
+    echo "*" > "$SOURCE_DIR/a/.stowignore"
+
+    for dest in ../dotfiles/b ..; do
+        ln -sfn "$dest" "$TARGET_DIR/d"
+        before="$(_snapshot)"
+        run "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -D a
+        [ "$status" -eq 0 ]
+        [ "$(_snapshot)" = "$before" ]
+    done
+}
+
+@test "integration: a fold point below a symlink of the user does not split" {
+    local name before
+    mkdir -p "$SOURCE_DIR/a/.config/d" "$SOURCE_DIR/b/.config/d" "$TEST_DIR/ext"
+    for name in a b; do echo "$name" > "$SOURCE_DIR/$name/.config/d/$name"; done
+    ln -s ../ext "$TARGET_DIR/.config"
+    export XDG_CONFIG_HOME="$TARGET_DIR/.config"
+    "$STOW_SH" -G -d "$SOURCE_DIR" -t "$TARGET_DIR" -S a
+    [ -L "$TEST_DIR/ext/d" ]
+    before="$(_snapshot)"
+
+    run "$STOW_SH" -G -d "$SOURCE_DIR" -t "$TARGET_DIR" -S b
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"restow that package in the same run (-R)"* ]]
+    [ "$(_snapshot)" = "$before" ]
+
+    # The remedy works.
+    run "$STOW_SH" -G -d "$SOURCE_DIR" -t "$TARGET_DIR" -S b -R a
+    [ "$status" -eq 0 ]
+    [ "$(cat "$TARGET_DIR/.config/d/a" "$TARGET_DIR/.config/d/b")" = $'a\nb' ]
+}
+
+@test "integration: a target that is the fold point itself does not split" {
+    local before
+    # The auto-unfold of b/d reaches a symlink to a directory. The condition of
+    # a/d/sub fails in the second run, so that run reserves no directory for a.
+    mkdir -p "$SOURCE_DIR/a/d/sub##shell.zsh" "$SOURCE_DIR/b/d" "$SOURCE_DIR/b/o" "$TARGET_DIR/d"
+    git -C "$SOURCE_DIR" init -q
+    echo "f" > "$SOURCE_DIR/a/d/sub##shell.zsh/f"
+    echo "z" | tee "$SOURCE_DIR/b/d/z" > "$SOURCE_DIR/b/o/g"
+    ln -s ../o "$SOURCE_DIR/b/d/sub"
+    echo "user" > "$TARGET_DIR/d/user"
+    SHELL=/bin/zsh "$STOW_SH" --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -S a
+    [ -L "$TARGET_DIR/d/sub" ]
+    before="$(_snapshot)"
+
+    SHELL=/bin/bash run "$STOW_SH" --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -S b a
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"Conflict: '$TARGET_DIR/d/sub' is a fold point of another package"* ]]
+    [ "$(_snapshot)" = "$before" ]
+}
+
+@test "integration: a directory of links does not count as an unfold without an entry" {
+    local before
+    # The unfold of a leaves nothing at d, b puts its links there, and c needs a
+    # file there.
+    mkdir -p "$SOURCE_DIR/a/d" "$SOURCE_DIR/b/d" "$SOURCE_DIR/c"
+    echo "a" > "$SOURCE_DIR/a/d/x"
+    echo "b" > "$SOURCE_DIR/b/d/y##extension"
+    echo "c" > "$SOURCE_DIR/c/d"
+    "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -S a
+    mv "$SOURCE_DIR/a/d/x" "$SOURCE_DIR/a/d/x##no"
+    before="$(_snapshot)"
+
+    run "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -S a b c
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"no changes made"* ]]
+    [ "$(_snapshot)" = "$before" ]
+}
+
+@test "integration: a split without an entry leaves the path to the other package" {
+    local names
+    mkdir -p "$SOURCE_DIR/a/d" "$SOURCE_DIR/b/d"
+    echo "a" > "$SOURCE_DIR/a/d/x"
+    echo "b" > "$SOURCE_DIR/b/d/y"
+
+    for names in "b a" "a b"; do
+        rm -rf "$TARGET_DIR"
+        mkdir "$TARGET_DIR"
+        "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -S a
+        mv "$SOURCE_DIR/a/d/x" "$SOURCE_DIR/a/d/x##no"
+        # shellcheck disable=SC2086
+        run "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -S $names
+        mv "$SOURCE_DIR/a/d/x##no" "$SOURCE_DIR/a/d/x"
+        [ "$status" -eq 0 ]
+        [ "$(readlink "$TARGET_DIR/d")" = "../dotfiles/b/d" ]
+    done
+}
+
+@test "integration: a kept fold point of a package in the run names the remedy" {
+    local names before
+    _fold_shared
+    ln -s a "$SOURCE_DIR/a/app/lnk"
+    before="$(_snapshot)"
+
+    # Outside a git work tree, no rule tells what may move.
+    for names in "a b" "b a"; do
+        # shellcheck disable=SC2086
+        run "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -S $names
+        [ "$status" -eq 1 ]
+        [[ "$output" == *"unstow that package in an earlier run"* ]]
+        [ "$(_snapshot)" = "$before" ]
+    done
+
+    "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -D a
+    run "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -S a b
+    [ "$status" -eq 0 ]
+    [ "$(cat "$TARGET_DIR/app/a" "$TARGET_DIR/app/b")" = $'a\nb' ]
+}
+
+@test "integration: an eviction below a symlink of the user leaves working links" {
+    local op before
+    mkdir -p "$SOURCE_DIR/a/.config/up/d/e" "$SOURCE_DIR/b/.config/up/d" "$SOURCE_DIR/c/.config/up"
+    git -C "$SOURCE_DIR" init -q
+    echo "state" > "$SOURCE_DIR/.gitignore"
+    echo "a" | tee "$SOURCE_DIR/a/.config/up/d/e/f" > "$SOURCE_DIR/a/.config/up/d/f"
+    echo "b" > "$SOURCE_DIR/b/.config/up/d/b"
+    echo "c" > "$SOURCE_DIR/c/.config/up/d"
+    export XDG_CONFIG_HOME="$TARGET_DIR/.config"
+
+    for op in "-S a" "-R a" "-S a b" "-S b -R a"; do
+        rm -rf "$TARGET_DIR" "$TEST_DIR/ext"
+        mkdir -p "$TARGET_DIR" "$TEST_DIR/ext/up"
+        echo "keep" > "$TEST_DIR/ext/up/keep"
+        ln -s ../ext "$TARGET_DIR/.config"
+        "$STOW_SH" -d "$SOURCE_DIR" -t "$TARGET_DIR" -S a
+        [ -L "$TEST_DIR/ext/up/d" ]
+        echo "state" > "$TARGET_DIR/.config/up/d/e/state"
+        # shellcheck disable=SC2086
+        run "$STOW_SH" -d "$SOURCE_DIR" -t "$TARGET_DIR" $op
+        [ "$status" -eq 0 ]
+        [ -z "$(find "$TEST_DIR/ext" -xtype l)" ]
+        [ "$(cat "$TARGET_DIR/.config/up/d/"{f,e/f,e/state})" = $'a\na\nstate' ]
+        [ ! -e "$SOURCE_DIR/a/.config/up/d/e/state" ]
+    done
+
+    # The directory has links, so the pre-flight finds the clash with a file.
+    rm -r "$TEST_DIR/ext/up/d"
+    ln -s ../../dotfiles/a/.config/up/d "$TEST_DIR/ext/up/d"
+    echo "state" > "$SOURCE_DIR/a/.config/up/d/state"
+    before="$(_snapshot)"
+    run "$STOW_SH" -d "$SOURCE_DIR" -t "$TARGET_DIR" -S a c
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"no changes made"* ]]
+    [ "$(_snapshot)" = "$before" ]
+}
+
+@test "integration: unstow skips a real directory that another package keeps" {
+    mkdir -p "$SOURCE_DIR/a" "$SOURCE_DIR/b/d" "$TARGET_DIR/d"
+    echo "a" > "$SOURCE_DIR/a/d"
+    echo "b" > "$SOURCE_DIR/b/d/f"
+    "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -S b
+
+    run "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -D a
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"~ skip $TARGET_DIR/d (not a link of a)"* ]]
+    [ "$(cat "$TARGET_DIR/d/f")" = "b" ]
+}
+
+@test "integration: unstow removes its links and keeps the paths of the user" {
+    mkdir -p "$SOURCE_DIR/pkg/app"
+    echo "p" | tee "$SOURCE_DIR"/pkg/{.file,.link,app/own,app/user} > /dev/null
+    mkdir -p "$TARGET_DIR/app"
+    "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -S pkg
+    rm "$TARGET_DIR"/{.file,.link,app/user}
+    echo "user" | tee "$TARGET_DIR"/{.file,app/user} "$TEST_DIR/other" > /dev/null
+    ln -s ../other "$TARGET_DIR/.link"
+    before="$(_snapshot)"
+
+    run "$STOW_SH" -n -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -D pkg
+    [ "$status" -eq 0 ]
+    local path
+    for path in .file .link app/user; do
+        [ "$(grep -cFx "~ skip $TARGET_DIR/$path (not a link of pkg)" <<< "$output")" -eq 1 ]
+    done
+    [ "$(_snapshot)" = "$before" ]
+
+    run "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -D pkg
+    [ "$status" -eq 0 ]
+    for path in .file .link app/user; do
+        [ "$(grep -cFx "~ skip $TARGET_DIR/$path (not a link of pkg)" <<< "$output")" -eq 1 ]
+    done
+    [ ! -L "$TARGET_DIR/app/own" ]
+    [ ! -e "$TARGET_DIR/app/own" ]
+    [ "$(cat "$TARGET_DIR/.file")" = "user" ]
+    [ "$(cat "$TARGET_DIR/app/user")" = "user" ]
+    [ "$(readlink "$TARGET_DIR/.link")" = "../other" ]
+}
+
+@test "integration: restow over a path of the user conflicts with zero changes" {
+    mkdir -p "$SOURCE_DIR/pkg/app"
+    echo "p" | tee "$SOURCE_DIR"/pkg/{app/own,app/user} > /dev/null
+    mkdir -p "$TARGET_DIR/app"
+    "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -S pkg
+    rm "$TARGET_DIR/app/user"
+    echo "user" > "$TARGET_DIR/app/user"
+    before="$(_snapshot)"
+
+    run "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -R pkg
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"Conflict: '$TARGET_DIR/app/user' already exists"* ]]
+    [[ "$output" == *"no changes made"* ]]
+    [ "$(_snapshot)" = "$before" ]
+
+    # The unstow phase skips the path, and does not count it as free.
+    run "$STOW_SH" -n -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -R pkg
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"~ skip $TARGET_DIR/app/user (not a link of pkg)"* ]]
+    [[ "$output" == *"Conflict: '$TARGET_DIR/app/user' already exists"* ]]
+    [ "$(_snapshot)" = "$before" ]
+}
+
+# A link of the user to the package root is no fold point of the package: it
+# maps to no link path of its own, so an unstow leaves it.
+@test "integration: unstow keeps a link of the user to the package root" {
+    mkdir -p "$SOURCE_DIR/a/d"
+    echo "f" > "$SOURCE_DIR/a/d/f"
+    # Through the link, the link path of d/f shows the file f of the package.
+    echo "top" > "$SOURCE_DIR/a/f"
+    ln -s "$SOURCE_DIR/a" "$TARGET_DIR/d"
+
+    run "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -D a
+    [ "$status" -eq 0 ]
+    [ -L "$TARGET_DIR/d" ]
+    [ "$(readlink "$TARGET_DIR/d")" = "$SOURCE_DIR/a" ]
+    [ -f "$SOURCE_DIR/a/d/f" ]
 }

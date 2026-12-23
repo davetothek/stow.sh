@@ -32,7 +32,10 @@ readonly _STOW_SH_XDG_VARS=(
 # Compute XDG fold barrier paths relative to the stow target directory.
 #
 # For each set XDG_* variable, if its value is a subdirectory of the target,
-# output the relative path from target to that directory.
+# output the relative path from target to that directory. A symlink on the way
+# gives the directory two such paths: the path as written, and the canonical
+# path. A link at one of them would replace or hide the directory, so both are
+# barriers. A user's ~/.config → /elsewhere has only the path as written.
 #
 # Usage: stow_sh::compute_xdg_barriers /absolute/target
 # Output: one relative barrier path per line (e.g. ".config", ".local/share")
@@ -41,23 +44,30 @@ stow_sh::compute_xdg_barriers() {
 
     # Normalize target to absolute path with trailing slash for prefix matching
     target="$(realpath -m "$target")"
-    local target_prefix="$target/"
+    local target_prefix="${target%/}/"
 
-    local var xdg_path rel
+    local var xdg_path canonical dir rel
     for var in "${_STOW_SH_XDG_VARS[@]}"; do
-        xdg_path="${!var:-}"
-        [[ -n "$xdg_path" ]] || continue
+        [[ -n "${!var:-}" ]] || continue
 
-        # Normalize the XDG path
-        xdg_path="$(realpath -m "$xdg_path")"
+        # -s keeps the symlinks: the path as written, absolute and without "..".
+        xdg_path="$(realpath -ms "${!var}")"
+        canonical="$(realpath -m "${!var}")"
+        local -A barriers=()
+        [[ "$canonical" != "$target_prefix"?* ]] || barriers["${canonical#"$target_prefix"}"]=1
 
-        # Check if XDG path is under the target directory
-        if [[ "$xdg_path" == "$target_prefix"* ]]; then
-            rel="${xdg_path#"$target_prefix"}"
+        # The path as written can name the target through a symlink ($HOME, for
+        # example), so compare each ancestor directory itself, not its name.
+        dir="${xdg_path%/*}"
+        while [[ -n "$dir" ]]; do
+            [[ ! "$dir" -ef "$target" ]] || barriers["${xdg_path#"$dir"/}"]=1
+            dir="${dir%/*}"
+        done
+
+        for rel in "${!barriers[@]}"; do
             stow_sh::log debug 2 "XDG barrier: $var=$xdg_path → relative '$rel'"
-            echo "$rel"
-        else
-            stow_sh::log debug 3 "XDG skip: $var=$xdg_path is not under target $target"
-        fi
+            printf '%s\n' "$rel"
+        done
+        [[ ${#barriers[@]} -gt 0 ]] || stow_sh::log debug 3 "XDG skip: $var=$xdg_path is not under target $target"
     done
 }

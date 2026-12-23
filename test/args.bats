@@ -7,6 +7,7 @@
 setup() {
     # Source fresh copies — order matters: log first, then args
     source "$BATS_TEST_DIRNAME/../src/log.sh"
+    source "$BATS_TEST_DIRNAME/../src/path.sh"
     source "$BATS_TEST_DIRNAME/../src/args.sh"
 
     # Disable git auto-detection by forcing --no-git in most tests
@@ -87,6 +88,11 @@ parse_no_git() {
     [[ "$(stow_sh::get_debug)" == "3" ]]
 }
 
+@test "parse_args: --verbose increments debug level" {
+    parse_no_git --verbose -v --verbose -S pkg
+    [[ "$(stow_sh::get_debug)" == "3" ]]
+}
+
 @test "parse_args: --color=never sets color mode" {
     parse_no_git --color=never -S pkg
     [[ "$(stow_sh::get_color_mode)" == "never" ]]
@@ -145,12 +151,36 @@ parse_no_git() {
 # --- Ignore patterns ---
 
 @test "parse_args: -i adds regex ignore patterns" {
-    parse_no_git -i 'README.*' 'LICENSE' -S pkg
+    parse_no_git -i 'README.*' -i 'LICENSE' -S pkg
     local -a pats
     mapfile -t pats < <(stow_sh::get_ignore)
     [[ ${#pats[@]} -eq 2 ]]
     [[ "${pats[0]}" == "README.*" ]]
     [[ "${pats[1]}" == "LICENSE" ]]
+}
+
+@test "parse_args: -i takes one pattern, the next word is a package" {
+    parse_no_git -D -i 'README.*' vim
+    local -a pats pkgs
+    mapfile -t pats < <(stow_sh::get_ignore)
+    mapfile -t pkgs < <(stow_sh::get_unstow_packages)
+    [[ ${#pats[@]} -eq 1 && "${pats[0]}" == "README.*" ]]
+    [[ ${#pkgs[@]} -eq 1 && "${pkgs[0]}" == "vim" ]]
+}
+
+@test "parse_args: -I takes one pattern, the next word is a package" {
+    parse_no_git -D -I '*.md' vim
+    local -a pats pkgs
+    mapfile -t pats < <(stow_sh::get_ignore_glob)
+    mapfile -t pkgs < <(stow_sh::get_unstow_packages)
+    [[ ${#pats[@]} -eq 1 && "${pats[0]}" == "*.md" ]]
+    [[ ${#pkgs[@]} -eq 1 && "${pkgs[0]}" == "vim" ]]
+}
+
+@test "parse_args: -i without a pattern is an error" {
+    run stow_sh::parse_args -G -S pkg -i
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"requires a value"* ]]
 }
 
 @test "parse_args: --ignore= adds regex ignore pattern" {
@@ -161,7 +191,7 @@ parse_no_git() {
 }
 
 @test "parse_args: -I adds glob ignore patterns" {
-    parse_no_git -I '*.md' '*.txt' -S pkg
+    parse_no_git -I '*.md' -I '*.txt' -S pkg
     local -a pats
     mapfile -t pats < <(stow_sh::get_ignore_glob)
     [[ ${#pats[@]} -eq 2 ]]
@@ -203,6 +233,7 @@ parse_no_git() {
     cd "$tmp/elsewhere"
     stow_sh::parse_args -d "$tmp/repo" -S pkg
     [[ "$(stow_sh::get_git_mode)" == "true" ]]
+    cd "$BATS_TEST_DIRNAME"
     rm -rf "$tmp"
 }
 
@@ -339,25 +370,25 @@ parse_no_git() {
 # --- setup_paths ---
 
 @test "setup_paths: defaults source to pwd" {
-    parse_no_git -S pkg
+    parse_no_git -S .
     stow_sh::setup_paths
     [[ "$(stow_sh::get_source)" == "$(pwd)" ]]
 }
 
 @test "setup_paths: defaults target to parent of source" {
-    parse_no_git -S pkg
+    parse_no_git -S .
     stow_sh::setup_paths
     [[ "$(stow_sh::get_target)" == "$(dirname "$(pwd)")" ]]
 }
 
 @test "setup_paths: uses -d for source" {
-    parse_no_git -d /tmp -S pkg
+    parse_no_git -d /tmp -S .
     stow_sh::setup_paths
     [[ "$(stow_sh::get_source)" == "/tmp" ]]
 }
 
 @test "setup_paths: uses -t for target" {
-    parse_no_git -t /tmp -S pkg
+    parse_no_git -t /tmp -S .
     stow_sh::setup_paths
     [[ "$(stow_sh::get_target)" == "/tmp" ]]
 }
@@ -370,9 +401,207 @@ parse_no_git() {
     mkdir -p "$tmp/real_target"
     ln -s "$tmp/real_target" "$tmp/link_target"
 
-    parse_no_git -t "$tmp/link_target" -S pkg
+    parse_no_git -t "$tmp/link_target" -S .
     stow_sh::setup_paths
     [[ "$(stow_sh::get_target)" == "$(readlink -f "$tmp/real_target")" ]]
 
     rm -rf "$tmp"
+}
+
+@test "setup_paths: rejects a target that is the source" {
+    tmp="$(mktemp -d)"
+    mkdir -p "$tmp/s/pkg"
+    parse_no_git -d "$tmp/s" -t "$tmp/s" -S pkg
+    run stow_sh::setup_paths
+    rm -rf "$tmp"
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"Target directory"* ]]
+}
+
+@test "setup_paths: rejects a target inside the source or a package" {
+    tmp="$(mktemp -d)"
+    mkdir -p "$tmp/s/pkg/sub" "$tmp/s/other" "$tmp/outside/sub"
+    ln -s "$tmp/outside" "$tmp/s/linked"
+
+    local args
+    for args in "$tmp/s/other pkg" "$tmp/s/pkg/sub pkg" "$tmp/outside linked" "$tmp/outside/sub linked"; do
+        run bash -c 'source "$1/log.sh"; source "$1/path.sh"; source "$1/args.sh"
+            stow_sh::parse_args -G -d "$2" -t "$3" -D "$4"; stow_sh::setup_paths' \
+            _ "$BATS_TEST_DIRNAME/../src" "$tmp/s" ${args}
+        [ "$status" -eq 1 ]
+        [[ "$output" == *"Target directory"* ]]
+    done
+    rm -rf "$tmp"
+}
+
+@test "setup_paths: a target that shares a name prefix with a package is allowed" {
+    tmp="$(mktemp -d)"
+    mkdir -p "$tmp/s/vi" "$tmp/s-home"
+    parse_no_git -d "$tmp/s" -t "$tmp/s-home" -S vi
+    stow_sh::setup_paths
+    rm -rf "$tmp"
+}
+
+@test "setup_paths: reports a missing package by name" {
+    local name
+    for name in nosuch no/such; do
+        run bash -c 'source "$1/log.sh"; source "$1/path.sh"; source "$1/args.sh"
+            stow_sh::parse_args -G -S "$2"; stow_sh::setup_paths' \
+            _ "$BATS_TEST_DIRNAME/../src" "$name"
+        [ "$status" -eq 1 ]
+        [[ "$output" == *"Package '$name' not found"* ]]
+    done
+}
+
+# --- Positional packages ---
+
+@test "parse_args: several positional args become stow packages" {
+    parse_no_git vim bash
+    [[ "${_stow_sh_stow_packages[*]}" == "vim bash" ]]
+}
+
+@test "parse_args: options after positional packages are parsed" {
+    parse_no_git vim -n bash
+    [[ "${_stow_sh_stow_packages[*]}" == "vim bash" ]]
+    stow_sh::is_dry_run
+}
+
+@test "parse_args: arguments after -- are packages" {
+    parse_no_git -- vim -odd
+    [[ "${_stow_sh_stow_packages[*]}" == "vim -odd" ]]
+}
+
+# --- Action flags apply to the packages that follow ---
+
+# Print the three package lists as "stow|unstow|restow".
+ops() {
+    echo "${_stow_sh_stow_packages[*]}|${_stow_sh_unstow_targets[*]}|${_stow_sh_restow_targets[*]}"
+}
+
+@test "parse_args: an option between an action flag and its package keeps the action" {
+    parse_no_git -Dv vim
+    [[ "$(ops)" == "|vim|" ]]
+}
+
+@test "parse_args: arguments after -- belong to the current action" {
+    parse_no_git -D -- vim
+    [[ "$(ops)" == "|vim|" ]]
+}
+
+@test "parse_args: an action covers packages after intervening options" {
+    parse_no_git -D vim -n bash
+    [[ "$(ops)" == "|vim bash|" ]]
+    stow_sh::is_dry_run
+}
+
+@test "parse_args: packages before the first action flag are stowed" {
+    parse_no_git vim -D bash -R zsh
+    [[ "$(ops)" == "vim|bash|zsh" ]]
+}
+
+@test "parse_args: an action flag without a package is an error" {
+    local args
+    for args in "vim -D" "-D vim -R" "-S -D vim"; do
+        # shellcheck disable=SC2086
+        run parse_no_git $args
+        [[ "$status" -eq 1 ]]
+        [[ "$output" == *"[ERR] No package follows"* ]]
+    done
+}
+
+@test "parse_args: auto-discovery applies to the last action flag" {
+    mkdir "$BATS_TEST_TMPDIR/vim"
+    parse_no_git -d "$BATS_TEST_TMPDIR" -S -D
+    [[ "$(ops)" == "|vim|" ]]
+}
+
+# --- Parse-time debug output ---
+
+@test "parse_args: -v flags enable later parse-time debug lines" {
+    run parse_no_git -vv -f -S pkg
+    [[ "$status" -eq 0 ]]
+    [[ "$output" == *"Enabled force mode"* ]]
+}
+
+@test "parse_args: --verbose=N enables later parse-time debug lines" {
+    run parse_no_git --verbose=2 -n -S pkg
+    [[ "$output" == *"Enabled dry-run mode"* ]]
+}
+
+# --- Argument validation ---
+
+@test "parse_args: -d, -t, --dir and --target require a value" {
+    local opt
+    for opt in -d --dir --dir= -t --target --target=; do
+        run parse_no_git "$opt"
+        [[ "$status" -eq 1 ]]
+        [[ "$output" == *"requires a value"* ]]
+    done
+}
+
+@test "parse_args: --dir= and --target= set the directories" {
+    parse_no_git --dir=/tmp/dotfiles --target=/home/user -S pkg
+    [[ "$(stow_sh::get_dir)" == "/tmp/dotfiles" ]]
+    [[ "$(stow_sh::get_target)" == "/home/user" ]]
+}
+
+@test "parse_args: --verbose rejects a non-numeric level" {
+    run parse_no_git --verbose=abc -S pkg
+    [[ "$status" -eq 1 ]]
+    [[ "$output" == *"[ERR] Invalid verbosity level"* ]]
+}
+
+@test "parse_args: --color rejects an unknown mode" {
+    run parse_no_git --color=bogus -S pkg
+    [[ "$status" -eq 1 ]]
+    [[ "$output" == *"[ERR] Invalid color mode"* ]]
+}
+
+@test "getters: a value that looks like an echo option is printed" {
+    parse_no_git -d -n -t -e -S pkg
+    [ "$(stow_sh::get_dir)" = "-n" ]
+    [ "$(stow_sh::get_target)" = "-e" ]
+}
+
+@test "parse_args: an invalid ignore regex is an error that names it" {
+    local form
+    for form in "-i (" "--ignore (" "--ignore=("; do
+        # shellcheck disable=SC2086
+        run parse_no_git $form -S pkg
+        [ "$status" -eq 1 ]
+        [[ "$output" == *"Invalid ignore regex: '('"* ]]
+    done
+}
+
+@test "parse_args: an empty --ignore= value is an error" {
+    run parse_no_git --ignore= -S pkg
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"requires a value"* ]]
+}
+
+@test "parse_args: an empty --ignore-glob= value is an error" {
+    run stow_sh::parse_args -G --ignore-glob= -S pkg
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"requires a value"* ]]
+}
+
+@test "parse_args: a short option takes an attached value" {
+    parse_no_git -d/src -t/dst -i'\.bak$' -I'*.md' -S pkg
+    [ "$_stow_sh_dir" = "/src" ]
+    [ "$_stow_sh_target" = "/dst" ]
+    [ "${_stow_sh_ignore[*]}" = '\.bak$' ]
+    [ "${_stow_sh_ignore_glob[*]}" = '*.md' ]
+}
+
+@test "parse_args: an attached value ends a group of combined flags" {
+    parse_no_git -vnt/dst -S pkg
+    [ "$_stow_sh_target" = "/dst" ]
+    stow_sh::is_dry_run
+    [ "$_stow_sh_debug_level" -eq 1 ]
+}
+
+@test "parse_args: a value option at the end of a group takes the next word" {
+    parse_no_git -nt /dst -S pkg
+    [ "$_stow_sh_target" = "/dst" ]
+    stow_sh::is_dry_run
 }
