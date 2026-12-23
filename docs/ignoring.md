@@ -2,24 +2,31 @@
 
 [← Documentation](README.md)
 
-Four filters run in order; a path dropped by any of them is not stowed:
+stow.sh has four filters. They operate in this sequence:
 
 1. **`.stowignore`** in the package (always on)
 2. **`.gitignore`** rules (`-g`)
 3. **Regex** patterns (`-i`)
 4. **Glob** patterns (`-I`)
 
-### .stowignore
+If a filter removes a path, stow.sh does not stow that path.
 
-One glob per line; lines starting with `#` are comments. The file itself is never stowed. A
-pattern that matches a directory excludes everything below it. The shape of the
-pattern decides what it can match:
+## .stowignore
+
+Put a file with the name `.stowignore` at the top level of the package.
+
+- Write one glob pattern on each line.
+- A line that starts with `#` is a comment.
+- If a pattern matches a directory, stow.sh ignores all that is below it.
+- stow.sh never stows the `.stowignore` file.
+
+The form of the pattern controls what it can match:
 
 | Pattern | Matches |
 |---------|---------|
-| `*.bak`, `Makefile` (no `/`) | any file or directory of that name, at any depth |
-| `/build`, `/*.md` (leading `/` only) | an entry at the package root |
-| `src/lib`, `/src/lib` | that path from the package root |
+| `*.bak`, `Makefile` (no `/`) | A file or a directory with that name, at each depth |
+| `/build`, `/*.md` (a `/` at the start only) | An entry at the top level of the package |
+| `src/lib`, `/src/lib` | That path from the top level of the package |
 
 ```
 # .stowignore
@@ -29,18 +36,33 @@ AGENTS.md
 bootstrap
 ```
 
-### Git-aware filtering
+## Git-aware filtering
 
-On by default inside a git repository. Git-ignored files are skipped,
-negation patterns included. Never stowed:
+The git filter is on by default when the source directory, or the current
+directory, is in a git repository. `-g` sets it to on. `-G` sets it to off.
 
-- `.git/`
-- the **package-root** `.gitignore` — it configures the filter, and nobody
-  wants it as `~/.gitignore`
+When the filter is on:
 
-A **nested** `.gitignore` is content and deploys normally. If it ignores
-anything beside it, that directory can't fold (the symlink would expose the
-ignored files).
+- stow.sh skips each file that git ignores.
+- stow.sh obeys negation patterns (`!pattern`).
+- stow.sh never stows the `.git/` directory.
+- stow.sh never stows the `.gitignore` file at the top level of the package.
+  That file controls the filter, and you do not want it as `~/.gitignore`.
 
-To deploy a global gitignore, use `~/.config/git/ignore` (git's XDG default),
-or `dot-gitignore` under `--dotfiles`.
+A `.gitignore` file in a subdirectory is package content, and stow.sh stows it.
+If that file ignores a file in its directory, the directory cannot fold. A fold
+point would show the ignored file at the target.
+
+To install a global gitignore file, use `~/.config/git/ignore`. Git reads that
+file by default. With `--dotfiles`, you can also give the file the name
+`dot-gitignore`.
+
+## -i and -I
+
+Use these options for one run only.
+
+- `-i REGEX` skips each path that matches the regex.
+- `-I GLOB` skips each path that matches the glob.
+
+stow.sh compares the pattern with the path from the top level of the package.
+Each option takes one pattern. Use the option again for each more pattern.

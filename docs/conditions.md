@@ -2,55 +2,76 @@
 
 [← Documentation](README.md)
 
-Append `##` and conditions to a file or directory name. Conditions are checked
-at stow time and the annotation is stripped from the link name.
+Add `##` and one or more conditions to the name of a file or a directory.
+stow.sh tests the conditions when you stow the package.
+
+- If all the conditions are true, stow.sh makes the link. The name of the link
+  does not include the annotation.
+- If a condition is false, stow.sh skips the file or the directory.
 
 ```
-file##cond             # deploy if cond is true
-file##cond1,cond2      # AND
-file##!cond            # NOT
-dir##cond/             # applies to everything inside dir
+file##cond             # stow if cond is true
+file##cond1,cond2      # stow if cond1 and cond2 are true
+file##!cond            # stow if cond is false
+dir##cond/             # applies to all that is in dir
 ```
+
+Examples:
 
 ```
 .bashrc##shell.bash           # only when the shell is bash
-.config/sway##wm.sway/        # whole directory, only if sway is installed
-.config/systemd##!container   # skip in any container
-monitors.xml##desktop         # desktops only
-.local/lib/stow.sh##no/       # never deploy (e.g. a git submodule)
+.config/sway##wm.sway/        # the full directory, only if sway is installed
+.config/systemd##!container   # not in a container
+monitors.xml##desktop         # desktop computers only
+.local/lib/stow.sh##no/       # never (for example, a git submodule)
 ```
 
-A directory whose children are clean can still fold:
-`.config/zsh##shell.zsh/` becomes `~/.config/zsh -> dotfiles/.config/zsh##shell.zsh`
-when the shell is zsh, and is skipped entirely otherwise.
+A directory with an annotation can [fold](folding.md) if the names in it have
+no annotation. When the shell is zsh, `.config/zsh##shell.zsh/` becomes one
+link: `~/.config/zsh -> dotfiles/.config/zsh##shell.zsh`. When the shell is not
+zsh, stow.sh skips the directory.
 
 ## Built-in conditions
 
 | Condition | True when | Example |
 |-----------|-----------|---------|
-| `os.<name>` | the running OS has that name | `file##os.arch` |
-| `os-like.<name>` | the running OS is that one or derives from it | `file##os-like.debian` |
-| `shell.<name>` | `$SHELL` basename matches | `file##shell.zsh` |
-| `exe.<name>` | executable is in `$PATH` | `file##exe.nvim` |
-| `wm.<name>` | alias for `exe` | `file##wm.sway` |
+| `os.<name>` | The operating system has that name | `file##os.arch` |
+| `os-like.<name>` | The operating system is that one, or comes from it | `file##os-like.debian` |
+| `shell.<name>` | The last part of `$SHELL` is that name | `file##shell.zsh` |
+| `exe.<name>` | That program is in `$PATH` | `file##exe.nvim` |
+| `wm.<name>` | The same as `exe` | `file##wm.sway` |
 | `docker` | `/.dockerenv` exists | `file##!docker` |
-| `container` | inside Docker, Podman, nspawn or LXC | `file##!container` |
-| `wsl` | running under WSL | `file##wsl` |
-| `laptop` | a battery is present | `file##laptop` |
-| `desktop` | no battery is present | `file##desktop` |
-| `no` | never | `cache##no` |
-| `extension` | always — keeps a file extension | `script.conf##extension.sh` |
+| `container` | stow.sh runs in Docker, Podman, nspawn or LXC | `file##!container` |
+| `wsl` | stow.sh runs in WSL | `file##wsl` |
+| `laptop` | The computer has a battery | `file##laptop` |
+| `desktop` | The computer has no battery | `file##desktop` |
+| `no` | Never | `cache##no` |
+| `extension` | Always. Use it to keep a file extension | `script.conf##extension.sh` |
 
-`os` and `os-like` ignore case. `os.<name>` matches the `ID` or `NAME` in `/etc/os-release`,
-or the kernel name from `uname -s`. `os-like.<name>` matches the `ID` or any
-`ID_LIKE` word. `os.linux` is true together with `os.<distro>`, so use one level
-(kernel, family or distro) for the variants of one file.
+Notes on `os` and `os-like`:
+
+- The two conditions ignore the difference between capital and small letters.
+- `os.<name>` is true if the name is the `ID` or the `NAME` in
+  `/etc/os-release`, or the kernel name from `uname -s`.
+- `os-like.<name>` is true if the name is the `ID` or one of the words in
+  `ID_LIKE`.
+- `os.linux` and `os.<distribution>` can be true at the same time. For the
+  variants of one file, use one level only: the kernel, the family, or the
+  distribution. Two variants that are true at the same time are a conflict.
 
 ## Custom conditions
 
-Every `.sh` file in `$XDG_CONFIG_HOME/stow.sh/conditions/` is sourced at
-startup. Define `stow_sh::condition::<name>`; text after a dot arrives as `$1`.
-A user condition overrides a built-in of the same name.
+When stow.sh starts, it reads each `.sh` file in
+`$XDG_CONFIG_HOME/stow.sh/conditions/`.
+
+To add a condition:
+
+1. Make a `.sh` file in that directory.
+2. Define a function with the name `stow_sh::condition::<name>`.
+3. Make the function return 0 when the condition is true.
+
+The text that follows a dot in the annotation is `$1` in the function. If your
+condition has the same name as a built-in condition, stow.sh uses yours.
 
 ```bash
 # ~/.config/stow.sh/conditions/custom.sh

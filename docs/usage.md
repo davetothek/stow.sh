@@ -39,48 +39,82 @@ Output:
   -h, --help / --version
 ```
 
-- Short flags combine (`-vn`), and a short option takes its value as the next
-  word or attached (`-t ~`, `-t/path`).
-- `-i` and `-I` take one pattern each; repeat the option for more. An invalid
-  `-i` regex is an error.
-- A package that holds a file with a newline in its path is an error.
+## Option rules
 
-## Packages and actions
+- You can combine short flags: `-vn` is the same as `-v -n`.
+- A short option takes its value as the next word, or attached to the flag:
+  `-t ~` or `-t/path`.
+- `-i` and `-I` take one pattern each. Use the option again for each more
+  pattern: `-i a -i b`.
+- A regex that is not correct is an error.
+- A file name that contains a newline is an error. stow.sh does not stow that
+  package.
 
-Each top-level directory of the source is a package. When the source has no
-subdirectories, the source itself is the package.
+## Packages
 
-An action applies to the packages that follow it: `vim -D bash` stows `vim` and
-unstows `bash`. Packages before any action are stowed. With no package at all,
-the last action (default stow) covers every package.
+A package is a directory at the top level of the source directory. You stow
+and unstow each package independently.
 
-`-D` removes only the package's own links, like GNU Stow. A path where the
-package holds no link (your file or directory, or a link that leads elsewhere)
-stays, and a `~ skip` line names it.
+If the source directory has no subdirectories, the source directory is the
+package.
+
+## Actions
+
+An action flag (`-S`, `-D` or `-R`) applies to the packages that come after it.
+
+| Command | Result |
+|---------|--------|
+| `stow.sh vim bash` | Stows `vim` and `bash` |
+| `stow.sh vim -D bash` | Stows `vim`, unstows `bash` |
+| `stow.sh -D -v vim` | Unstows `vim` |
+| `stow.sh -D` | Unstows all packages |
+
+- stow.sh stows the packages that come before the first action flag.
+- If you give no package, the last action applies to all packages. The default
+  action is stow.
+- An action flag that has no package is an error if you also give other
+  packages. An example is `stow.sh vim -D`.
+- In one run, stow.sh does the restow actions first, then the unstow actions,
+  then the stow actions.
+
+## Unstow
+
+`-D` removes only the links that belong to the package. GNU Stow does the same.
+
+Sometimes a path holds something that is not a link of the package:
+
+- a file or a directory of yours
+- a link that goes to a different location
+
+stow.sh does not change that path. It prints a `~ skip` line with the path, and
+it continues.
 
 ## Reports
 
-Every change is reported on stdout:
+stow.sh writes one line to stdout for each change.
 
 | Symbol | Meaning |
 |--------|---------|
-| `+` | created (link, unfold, evict, adopt, force) |
-| `-` | removed |
-| `~` | skipped (conditions not met, or a path `-D` leaves alone) |
-| `?` | would happen (dry-run) |
+| `+` | stow.sh made a change: a link, an unfold, a move, an adopt or a forced replacement |
+| `-` | stow.sh removed a link |
+| `~` | stow.sh skipped a path: a condition is not true, or `-D` found no link of the package |
+| `?` | A dry run: stow.sh would make this change |
 
-`-n` prints the same lines with `?` and changes nothing. Logs and errors go to
-stderr.
+`-n` prints all the changes with `?` and changes nothing. Log lines and error
+messages go to stderr.
 
 ## Conflicts
 
-Runs are **all-or-nothing**: conflicts are checked up front, and if any are
-found nothing is changed. Conflicts include:
+A run is all or nothing. Before stow.sh changes a file, it examines the full
+run for conflicts. If it finds a conflict, it stops and changes nothing.
 
-- an existing file or foreign symlink at a link path (`--force` overwrites it,
-  `--adopt` moves a file into the package; neither removes a real directory)
-- two sources for one link path, from two packages or two true `##` variants
-- another package's folded directory that cannot be
-  [split](folding.md#shared-directories)
-- a parent that is not a directory, or a directory without write permission
-- a link path inside the source directory or a package
+| Conflict | What you can do |
+|----------|-----------------|
+| A file, or a symlink that stow.sh did not make, is at the link path | `--force` replaces it. `--adopt` moves the file into the package. |
+| Two sources go to one link path: two packages, or two `##` variants that are true at the same time | Remove one source, or change the conditions |
+| A different package folded the directory, and stow.sh cannot [split](folding.md#shared-directories) the fold point | Stow the two packages in one run |
+| A parent of the link path is a file | Remove or rename the file |
+| You cannot write to a directory | Change the permissions |
+| The link path is in the source directory or in a package | Use a different target directory |
+
+`--force` and `--adopt` never remove a real directory.
