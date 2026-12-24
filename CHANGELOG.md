@@ -1,3 +1,16 @@
+## v0.22.0 (2026-12-24)
+
+### Feat
+
+- **stow**: split a fold point below a symlink of the user
+- **stow**: recognise a package at any depth of the source
+- **scan**: support file names with a newline
+
+### Fix
+
+- **fold**: share a directory that has two paths at the target
+- **stow**: run the unstow of a package before the restows
+
 ## v0.21.0 (2026-12-23)
 
 ### BREAKING CHANGE
