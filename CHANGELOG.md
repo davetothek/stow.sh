@@ -1,3 +1,26 @@
+## v0.23.0 (2026-12-24)
+
+### Feat
+
+- **args**: read default options from .stowrc
+- add a man page
+- add shell completion for bash, zsh and fish
+- refuse a Bash older than 4.4 with a message
+- run without GNU coreutils and findutils
+- add -L/--list
+- **stow**: add --defer and --override
+
+### Fix
+
+- close the findings of the review before the release
+- **stow**: keep a newline at the end of a link text on BSD
+- **scan**: give the files of a package in byte order
+- **stow**: predict an unstow below a symlink of the user
+
+### Refactor
+
+- prepare shared helpers for the new options
+
 ## v0.22.0 (2026-12-24)
 
 ### Feat

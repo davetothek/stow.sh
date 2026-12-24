@@ -14,7 +14,7 @@
 
 # Read by args.sh (--version / --help). shellcheck can't see cross-module use.
 # shellcheck disable=SC2034
-STOW_SH_VERSION="0.22.0"
+STOW_SH_VERSION="0.23.0"
 
 # Check that a Bash version can run stow.sh, and print an error if it cannot.
 #
