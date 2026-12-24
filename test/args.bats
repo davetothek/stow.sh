@@ -641,3 +641,54 @@ ops() {
         [[ "$output" == *"Invalid $option regex: 'a)|(b'"* ]]
     done
 }
+
+# --- List action ---
+
+@test "parse_args: -L and --list collect packages to list" {
+    local option
+    for option in -L --list; do
+        _stow_sh_list_packages=()
+        parse_no_git "$option" vim -n bash
+        [ "${_stow_sh_list_packages[*]}" = "vim bash" ]
+        [ "$(ops)" = "||" ]
+    done
+    stow_sh::is_dry_run
+}
+
+@test "parse_args: -L without packages auto-discovers subdirs" {
+    mkdir "$BATS_TEST_TMPDIR/vim"
+    parse_no_git -d "$BATS_TEST_TMPDIR" -L
+    [ "${_stow_sh_list_packages[*]}" = "vim" ]
+    [ "$(ops)" = "||" ]
+}
+
+@test "parse_args: -L without packages defaults to . when no subdirs" {
+    parse_no_git -d "$BATS_TEST_TMPDIR" -L
+    [ "${_stow_sh_list_packages[*]}" = "." ]
+}
+
+@test "parse_args: -L does not combine with another action" {
+    local args
+    for args in "-L a -D b" "-R b -L a" "a -L b" "a -L" "-L -S" "-S -L" "-D --list"; do
+        # shellcheck disable=SC2086
+        run parse_no_git $args
+        [ "$status" -eq 1 ]
+        [[ "$output" == *"-L/--list cannot be combined with -S, -D or -R, or with a package before it"* ]]
+        [[ "$output" != *"No package follows"* ]]
+    done
+}
+
+@test "setup_paths: a package to list is one of the run, and the target must lie outside it" {
+    mkdir -p "$BATS_TEST_TMPDIR/s" "$BATS_TEST_TMPDIR/outer/home"
+    ln -s "$BATS_TEST_TMPDIR/outer" "$BATS_TEST_TMPDIR/s/pkg"
+    parse_no_git -d "$BATS_TEST_TMPDIR/s" -L pkg
+    stow_sh::setup_paths
+    [ "${_stow_sh_run_packages[*]}" = "$(realpath "$BATS_TEST_TMPDIR/outer")" ]
+    [ "${_stow_sh_package_names[list:0]}" = "pkg" ]
+
+    _stow_sh_list_packages=(pkg)
+    _stow_sh_target="$BATS_TEST_TMPDIR/outer/home"
+    run stow_sh::setup_paths
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"Target directory"* ]]
+}

@@ -9,10 +9,11 @@
 # source and target directories. Other modules read a value directly from its
 # state variable, and a flag through its predicate. Neither forks.
 #
-# An action flag (-S/-D/-R) applies to the packages that follow it; packages
-# before the first one are stowed. When the command line names no package,
-# auto-discovers subdirectories of the source directory. If none are found, falls back to self-stow mode
-# (treating the source directory itself as the package).
+# An action flag (-S/-D/-R/-L) applies to the packages that follow it; packages
+# before the first one are stowed. -L does not combine with another action.
+# When the command line names no package, auto-discovers subdirectories of the
+# source directory. If none are found, falls back to self-stow mode (treating
+# the source directory itself as the package).
 #
 # Depends on: log.sh (which also owns the verbosity level), path.sh
 
@@ -45,10 +46,11 @@ declare -ga _stow_sh_override=()
 declare -a _stow_sh_stow_packages=()
 declare -a _stow_sh_unstow_targets=()
 declare -a _stow_sh_restow_targets=()
+declare -a _stow_sh_list_packages=()
 
 # The operations that take packages, in the order in which the parser and the
 # path setup examine their lists.
-_stow_sh_ops=(stow unstow restow)
+_stow_sh_ops=(stow unstow restow list)
 
 # The canonical directory of each package of the run, whatever its operation.
 # setup_paths fills it.
@@ -112,6 +114,7 @@ Usage:
   stow.sh -S PACKAGE ... [-t TARGET] [-d SOURCE]
   stow.sh -D PACKAGE ... [-t TARGET]
   stow.sh -R PACKAGE ... [-t TARGET] [-d SOURCE]
+  stow.sh -L [PACKAGE ...] [-t TARGET] [-d SOURCE]
 
 A PACKAGE is a subdirectory of the source directory containing files to
 symlink. An action applies to the packages that follow it; packages before
@@ -127,6 +130,10 @@ Actions:
   -D, --delete PACKAGE ...  Remove symlinks for the given package(s)
   -R, --restow PACKAGE ...  Remove then re-create symlinks (useful after
                             updating dotfiles)
+  -L, --list [PACKAGE ...]  Show the state of each file at the target, without
+                            a change: linked, folded, missing, stale, other,
+                            blocked, skipped or ignored (not with another
+                            action)
 
 Directories:
   -d, --dir DIR, --dir=DIR  Source directory where packages live
@@ -198,6 +205,7 @@ Examples:
                             Stow vim from ~/dotfiles into ~
   stow.sh -D vim            Remove symlinks created by the vim package
   stow.sh -R vim            Re-stow vim (unstow + stow)
+  stow.sh -L vim            Show which files of vim are at the target
   stow.sh -n -vv            Dry-run with verbose output — see what
                             would happen without changing anything
 
@@ -215,19 +223,20 @@ stow_sh::usage() {
 
 # Name the state array that holds the packages of an operation.
 #
-# Usage: stow_sh::__op_array stow|unstow|restow
+# Usage: stow_sh::__op_array stow|unstow|restow|list
 # Sets: REPLY
 stow_sh::__op_array() {
     case "$1" in
         stow) REPLY=_stow_sh_stow_packages ;;
         unstow) REPLY=_stow_sh_unstow_targets ;;
         restow) REPLY=_stow_sh_restow_targets ;;
+        list) REPLY=_stow_sh_list_packages ;;
     esac
 }
 
 # Append packages to the list of an operation.
 #
-# Usage: stow_sh::__add_packages stow|unstow|restow [package ...]
+# Usage: stow_sh::__add_packages stow|unstow|restow|list [package ...]
 stow_sh::__add_packages() {
     local op="$1" pkg
     shift
@@ -335,7 +344,7 @@ stow_sh::__discover_packages() {
 # Handles short-flag expansion (e.g. -vvn → -v -v -n, -t/path), long options,
 # multi-value flags (-i pat1 pat2), and auto-detection of git mode. Every
 # package argument joins the list of the current action, which is stow until
-# an -S/-D/-R flag sets another. After parsing, discovers packages for the
+# an -S/-D/-R/-L flag sets another. After parsing, discovers packages for the
 # current action if none are given.
 #
 # Usage: stow_sh::parse_args "$@"
@@ -456,11 +465,12 @@ stow_sh::parse_args() {
                 stow_sh::log debug 2 "Explicitly disabled git mode"
                 shift
                 ;;
-            -S | --stow | -D | --delete | -R | --restow)
+            -S | --stow | -D | --delete | -R | --restow | -L | --list)
                 case "$1" in
                     -S | --stow) current_op=stow ;;
                     -D | --delete) current_op=unstow ;;
-                    *) current_op=restow ;;
+                    -R | --restow) current_op=restow ;;
+                    *) current_op=list ;;
                 esac
                 explicit_ops[$current_op]="$1"
                 shift
@@ -547,6 +557,12 @@ stow_sh::parse_args() {
     fi
     stow_sh::__reject_both "${flag_seen[git]:-}" "${flag_seen['no-git']:-}" "-g/--git and -G/--no-git"
     stow_sh::__reject_both "${flag_seen[evict]:-}" "${flag_seen['no-evict']:-}" "--evict and --no-evict"
+
+    if [[ -n "${explicit_ops[list]:-}" ]] \
+        && [[ ${#explicit_ops[@]} -gt 1 || ${#_stow_sh_stow_packages[@]} -gt 0 ]]; then
+        stow_sh::log error "-L/--list cannot be combined with -S, -D or -R, or with a package before it"
+        exit 1
+    fi
 
     # Git mode is "auto" when neither -g nor -G is given. An explicit -g
     # requires a work tree.
@@ -651,7 +667,7 @@ stow_sh::setup_paths() {
     done
     # __find_fold_package takes the first package that fits a link, so the
     # packages that the run links come first.
-    _stow_sh_run_packages=("${_stow_sh_stow_packages[@]}" "${_stow_sh_restow_targets[@]}" "${_stow_sh_unstow_targets[@]}")
+    _stow_sh_run_packages=("${_stow_sh_stow_packages[@]}" "${_stow_sh_restow_targets[@]}" "${_stow_sh_unstow_targets[@]}" "${_stow_sh_list_packages[@]}")
 
     stow_sh::__check_target
 }

@@ -68,6 +68,7 @@ stow.sh -S vim       # stow one package
 stow.sh vim bash     # stow two packages
 stow.sh -D vim       # unstow the package
 stow.sh -R vim       # restow: unstow, then stow. Use it after you change a package
+stow.sh -L vim       # list: show the state of each file at the target
 stow.sh -n -v        # dry run: show the changes, but do not make them
 ```
 

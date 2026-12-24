@@ -9,6 +9,7 @@ Actions:
   -S, --stow PACKAGE ...      Create symlinks
   -D, --delete PACKAGE ...    Remove symlinks
   -R, --restow PACKAGE ...    Remove, then re-create symlinks
+  -L, --list [PACKAGE ...]    Show the state of each file; change nothing
 
 Directories:
   -d, --dir DIR, --dir=DIR    Source directory (default: .)
@@ -66,7 +67,7 @@ package.
 
 ## Actions
 
-An action flag (`-S`, `-D` or `-R`) applies to the packages that come after it.
+An action flag (`-S`, `-D`, `-R` or `-L`) applies to the packages that come after it.
 
 | Command | Result |
 |---------|--------|
@@ -74,6 +75,8 @@ An action flag (`-S`, `-D` or `-R`) applies to the packages that come after it.
 | `stow.sh vim -D bash` | Stows `vim`, unstows `bash` |
 | `stow.sh -D -v vim` | Unstows `vim` |
 | `stow.sh -D` | Unstows all packages |
+| `stow.sh -L vim` | Lists the state of each file of `vim` |
+| `stow.sh -L` | Lists all packages |
 
 - stow.sh stows the packages that come before the first action flag.
 - If you give no package, the last action applies to all packages. The default
@@ -84,6 +87,7 @@ An action flag (`-S`, `-D` or `-R`) applies to the packages that come after it.
   then the stow actions. The sequence on the command line is not important.
 - If you name one package for `-D` and also for `-R` or `-S`, stow.sh unstows
   that package after the restow actions.
+- You cannot use `-L` with a different action, or with a package before it.
 
 ## Unstow
 
@@ -96,6 +100,50 @@ Sometimes a path holds something that is not a link of the package:
 
 stow.sh does not change that path. It prints a `~ skip` line with the path, and
 it continues.
+
+## List
+
+`-L` shows what is at the link path of each file in a package. It changes
+nothing.
+
+```
+$ stow.sh -t ~ -d ~/dotfiles -L zsh nvim
+folded	zsh	/home/u/.config/zsh/.zshrc	via /home/u/.config/zsh
+other	zsh	/home/u/.local/bin/tool	package extra
+skipped	zsh	/home/u/.zlogin	condition false: .zlogin##os.darwin
+blocked	zsh	/home/u/.zprofile	file
+missing	zsh	/home/u/.zshenv
+linked	nvim	/home/u/.config/nvim/init.lua
+```
+
+stow.sh prints one record on each line. A TAB separates the fields: the state,
+the package, the link path, and usually a detail.
+
+| State | Meaning |
+|-------|---------|
+| `linked` | The link path is a symlink to the file |
+| `folded` | A symlink to a directory above the link path gives the file |
+| `missing` | Nothing is at the link path |
+| `stale` | The path has a link of this package, but a stow with these options does not make it. `-R` repairs it. |
+| `other` | The path has a link of a different package |
+| `blocked` | Something that stow.sh did not make is at the path, or a stow cannot make a link there |
+| `skipped` | A condition is not true, and the file is not at the target |
+| `ignored` | A filter removes the file, but the file is at the target |
+
+- Give the options that you use for the stow: `-d`, `-t`, `--dotfiles` and the
+  filter options. They change the result.
+- The options for folding and for conflicts have no effect on a list.
+- A list does not find all conflicts. Use `-n` to examine a stow before you do it.
+- stow.sh prints no record for an ignored file that is not at the target.
+- If a path has a control character, stow.sh prints the path with shell quotes.
+  Thus a record is always one line.
+- The exit status is 0 if the list is complete. The states do not change it.
+
+This command shows only the paths that need your attention:
+
+```bash
+stow.sh -L | grep -v -e '^linked' -e '^folded'
+```
 
 ## Reports
 

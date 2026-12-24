@@ -9,7 +9,8 @@
 # This is the main entrypoint script executed by bin/stow.sh.
 #
 # Depends on: version.sh, log.sh, args.sh, conditions.sh, filter.sh,
-#             scan.sh, fold.sh, xdg.sh, dotfiles.sh, resolve.sh, stow.sh
+#             scan.sh, fold.sh, xdg.sh, dotfiles.sh, resolve.sh, stow.sh,
+#             list.sh
 
 set -euo pipefail
 
@@ -29,6 +30,7 @@ source "$ROOT/src/xdg.sh"
 source "$ROOT/src/dotfiles.sh"
 source "$ROOT/src/resolve.sh"
 source "$ROOT/src/stow.sh"
+source "$ROOT/src/list.sh"
 
 # Load condition plugins (built-ins + user overrides)
 stow_sh::load_condition_plugins
@@ -126,7 +128,7 @@ stow_sh::__apply_operations() {
     return 0
 }
 
-# Top-level entry point: parse → setup → resolve → stow/unstow/restow.
+# Top-level entry point: parse → setup → resolve → stow/unstow/restow, or list.
 main() {
     stow_sh::parse_args "$@"
     stow_sh::log_setup "$_stow_sh_color_mode" "$_stow_sh_debug_level"
@@ -136,6 +138,14 @@ main() {
     stow_sh::setup_paths
 
     local target_dir="$_stow_sh_target"
+
+    # The list action reads the disk and stops here. The dry-run mode is a second
+    # barrier: no operation of stow.sh runs its command under it.
+    if [[ ${#_stow_sh_list_packages[@]} -gt 0 ]]; then
+        _stow_sh_dry_run=true
+        stow_sh::list_packages "$target_dir" || exit 1
+        return 0
+    fi
 
     # Compute XDG fold barriers relative to the target directory.
     if stow_sh::is_xdg_mode; then
