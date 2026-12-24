@@ -13,6 +13,7 @@ setup_file() {
     for shell in bash zsh fish; do
         "$STOW_SH" --completion "$shell" > "$BATS_FILE_TMPDIR/completion.$shell"
     done
+    "$STOW_SH" --man > "$BATS_FILE_TMPDIR/stow.sh.1"
 }
 
 setup() {
@@ -289,6 +290,23 @@ TEXT
     done
 }
 
+@test "complete-packages: a failing discovery gives no output and no error" {
+    stow_sh::__discover_packages() {
+        echo "permission denied" >&2
+        return 1
+    }
+    run --separate-stderr stow_sh::complete_packages -d "$SOURCE_DIR" ""
+    [ "$status" -eq 0 ]
+    [ -z "$output" ]
+    [ -z "$stderr" ]
+}
+
+@test "complete-packages: accepts a source directory that starts with a hyphen" {
+    mkdir -p "$HOME/-x/pkg"
+    cd "$HOME"
+    [ "$(packages -d -x "")" = "pkg|" ]
+}
+
 @test "complete-packages: leaves out a name with a newline" {
     mkdir "$SOURCE_DIR/"$'new\nline'
     [ "$(packages -d "$SOURCE_DIR" "")" = "bash|dot-config|my pkg|tools|vim|" ]
@@ -443,6 +461,122 @@ TEXT
     [ "$REPLIES" = "vim|" ]
 }
 
+# --- --man ---
+
+# Print the lines of one section of the man page.
+#
+# Usage: man_section NAME
+man_section() {
+    awk -v name=".SH $1" '/^\.SH / { on = ($0 == name); next } on' "$BATS_FILE_TMPDIR/stow.sh.1"
+}
+
+@test "man: prints the page with the version, and the same bytes each time" {
+    run --separate-stderr "$STOW_SH" --man
+    [ "$status" -eq 0 ]
+    [ -z "$stderr" ]
+    [ "${lines[0]}" = ".TH STOW.SH 1 \"\" \"stow.sh $STOW_SH_VERSION\" \"User Commands\"" ]
+    "$STOW_SH" --man | cmp - "$BATS_FILE_TMPDIR/stow.sh.1"
+}
+
+@test "man: has each section one time, in order" {
+    [ "$(grep '^\.SH ' "$BATS_FILE_TMPDIR/stow.sh.1" | cut -c5- | tr '\n' '|')" = \
+        "NAME|SYNOPSIS|DESCRIPTION|OPTIONS|EXAMPLES|EXIT STATUS|ENVIRONMENT|FILES|SEE ALSO|" ]
+    [ "$(man_section NAME)" = 'stow.sh \- a symlink manager for dotfiles' ]
+    [ "$(man_section SYNOPSIS | sed -n 2p)" = '\fBstow.sh\fR [\fIOPTIONS\fR] [\fIPACKAGE\fR ...]' ]
+    [[ "$(man_section DESCRIPTION)" == "Creates symlinks from"*"A short option takes its value"* ]]
+    # The version is only in the title.
+    [ "$(grep -c -F "$STOW_SH_VERSION" "$BATS_FILE_TMPDIR/stow.sh.1")" -eq 1 ]
+}
+
+@test "man: the options are those of the usage text" {
+    stow_sh::__usage_options
+    local expected found
+    expected="$(printf '%s\n' ${_stow_sh_option_spellings[*]} | sort -u)"
+    # The tag of an entry is the line after .TP.
+    found="$(man_section OPTIONS | awk 'tag; { tag = ($0 == ".TP") }' \
+        | grep -o '\\fB[^ ]*\\fR' | sed -e 's/^\\fB//' -e 's/\\fR.*$//' -e 's/\\-/-/g' | sort -u)"
+    diff <(echo "$expected") <(echo "$found")
+    [ "$(man_section OPTIONS | grep -c '^\.TP$')" -eq "${#_stow_sh_option_spellings[@]}" ]
+}
+
+@test "man: an entry has its value in italic and its description on one line" {
+    local entry
+    entry="$(man_section OPTIONS | grep -F -A 1 -e '\fB\-\-target\fR')"
+    [ "${entry%%$'\n'*}" = '\fB\-t\fR, \fB\-\-target\fR \fIDIR\fR, \fB\-\-target=\fR\fIDIR\fR' ]
+    [ "${entry#*$'\n'}" = "Target directory for symlinks (default: parent of source directory) It must not be, or lie inside, the source directory or a package" ]
+}
+
+@test "man: names each XDG variable and each state of a list" {
+    local name
+    for name in "${_STOW_SH_XDG_VARS[@]}"; do
+        man_section ENVIRONMENT | grep -q -x -F -e "\\fB$name\\fR"
+    done
+    for name in linked folded missing stale other blocked skipped ignored; do
+        man_section OPTIONS | grep -q -w "$name"
+    done
+}
+
+@test "man: uses only the known macros and escapes, and only ASCII" {
+    local page="$BATS_FILE_TMPDIR/stow.sh.1"
+    [ -s "$page" ]
+    run grep -v -E '^(\.(TH|SH|SS) .*|\.(TP|PP|nf|fi)|[^.'"'"'].*)$' "$page"
+    [ -z "$output" ]
+    run bash -c "sed -E 's/\\\\(e|-|&|f[BIR]|\\((aq|ti|ha|ga|em|->))//g' '$page' | grep -F '\\'"
+    [ -z "$output" ]
+    [ -z "$(LC_ALL=C tr -d '\n -~' < "$page")" ]
+}
+
+@test "man: converts the characters that roff reads as a command" {
+    stow_sh::usage_text() {
+        cat << 'TEXT'
+
+tool — a summary
+
+Usage:
+  tool [-a]
+
+.hidden first, then C:\dir and 'x' in ~/a-b → c
+
+Group:
+  -a, --all-of KIND         .dot \fB
+
+Examples:
+  tool -a 'b'               Do it
+
+tool version 1
+TEXT
+    }
+    run stow_sh::print_man
+    [ "$status" -eq 0 ]
+    [[ "$output" == *$'\n''\&.hidden first, then C:\edir and \(aqx\(aq in \(ti/a\-b \(-> c'$'\n'* ]]
+    [[ "$output" == *$'\n''\fB\-a\fR, \fB\-\-all\-of\fR \fIKIND\fR'$'\n''\&.dot \efB'$'\n'* ]]
+    [[ "$output" == *$'\n''\fBtool \-a \(aqb\(aq\fR'$'\n''Do it'$'\n'* ]]
+    [[ "$output" != *"tool version 1"* ]]
+}
+
+@test "man: the roff tools report nothing" {
+    local page="$BATS_FILE_TMPDIR/stow.sh.1" found=""
+    if command -v mandoc > /dev/null; then
+        found=1
+        # The page has no date, so that each build gives the same bytes.
+        run bash -c "mandoc -Tlint -Wwarning '$page' | grep -v 'missing date'"
+        echo "$output"
+        [ -z "$output" ]
+    fi
+    if command -v groff > /dev/null; then
+        found=1
+        run groff -man -ww -z "$page"
+        [ "$status" -eq 0 ]
+        [ -z "$output" ]
+    fi
+    [ -n "$found" ] || skip "not installed: mandoc, groff"
+}
+
+@test "man: the bundle prints the same page" {
+    "$ROOT/scripts/bundle.sh" "$TEST_DIR/stow.sh"
+    "$TEST_DIR/stow.sh" --man | cmp - "$BATS_FILE_TMPDIR/stow.sh.1"
+}
+
 # --- Install ---
 
 # Run make on the repository, with the build output below the test directory.
@@ -457,6 +591,21 @@ mode_of() {
     local listing
     listing="$(ls -l "$1")"
     echo "${listing:0:10}"
+}
+
+@test "install: puts the man page in place, and uninstall removes only it" {
+    local man1="$TEST_DIR/root/usr/share/man/man1"
+    run_make install
+    cmp "$man1/stow.sh.1" "$BATS_FILE_TMPDIR/stow.sh.1"
+    [ "$(mode_of "$man1/stow.sh.1")" = "-rw-r--r--" ]
+    touch "$man1/foreign.1"
+    run_make uninstall
+    [ ! -e "$man1/stow.sh.1" ]
+    [ -e "$man1/foreign.1" ]
+
+    run_make install mandir=/opt/man
+    [ -f "$TEST_DIR/root/opt/man/man1/stow.sh.1" ]
+    [ ! -e "$man1/stow.sh.1" ]
 }
 
 @test "install: puts the completion scripts in place, and uninstall removes only them" {

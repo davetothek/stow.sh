@@ -16,7 +16,7 @@
 # the source directory itself as the package).
 #
 # Depends on: log.sh (which also owns the verbosity level), path.sh,
-#             generate.sh (--completion)
+#             generate.sh (--completion, --man)
 
 # --- Module state ---
 
@@ -110,8 +110,10 @@ stow_sh::is_preflight() { [[ "${_stow_sh_preflight:-false}" == true ]]; }
 
 # Print the help text.
 #
-# __read_usage (generate.sh) reads this text for the shell completion.
-# The text therefore keeps this format:
+# __read_usage (generate.sh) reads this text for the shell completion and the man
+# page. The text therefore keeps this format:
+#   - The first line is the name and the summary, with " — " between them. The last
+#     line is the version.
 #   - A section heading has no indent and ends with ":".
 #   - An option entry is a line with an indent of 2 to 6 spaces whose first
 #     character is "-". The spellings of the option come first, with ", " between
@@ -123,6 +125,8 @@ stow_sh::is_preflight() { [[ "${_stow_sh_preflight:-false}" == true ]]; }
 #   - The kind PACKAGE is no value: packages follow an action, but do not belong to
 #     it. DIR is a directory. _STOW_SH_VALUE_WORDS holds the words of a kind that
 #     has a fixed set.
+#   - "Usage:" has one line for each form of the command. "Examples:" has entries
+#     that start with a command. An empty line ends a paragraph or an entry.
 #
 # Usage: stow_sh::usage_text
 stow_sh::usage_text() {
@@ -223,6 +227,7 @@ Info:
   -h, --help                Show this help
       --version             Show version
       --completion SHELL    Print a completion script: bash, zsh or fish
+      --man                 Print the man page (roff) to stdout
 
 Examples:
   stow.sh                   Stow all packages from . into ..
@@ -628,6 +633,10 @@ stow_sh::parse_args() {
                 stow_sh::__require_value --completion "${1#*=}"
                 stow_sh::__require_word SHELL shell "${1#*=}"
                 stow_sh::print_completion "${1#*=}"
+                exit 0
+                ;;
+            --man)
+                stow_sh::print_man
                 exit 0
                 ;;
             --)

@@ -7,10 +7,11 @@
 #
 # The usage text of args.sh is the only list of options. __read_usage reads it into
 # records, and the generators print the records in another form, so the text, the
-# shell completion and the parser cannot differ. The comment above usage_text gives
+# shell completion, the man page and the parser cannot differ. The comment above usage_text gives
 # the format that __read_usage needs.
 #
-# Depends on: args.sh (usage text, value words, package discovery)
+# Depends on: args.sh (usage text, value words, package discovery), version.sh,
+#             xdg.sh (names of the XDG variables)
 
 # --- Usage text ---
 
@@ -72,7 +73,7 @@ stow_sh::__add_usage_record() {
 stow_sh::__usage_options() {
     local i head part spellings value brief
     local -a parts
-    local pattern='^(-[^ =]*=?) ?\[?([A-Z]*)'
+    local pattern='^(-[^ =]*=?) ?\[?([[:upper:]]*)'
     declare -ga _stow_sh_option_spellings=() _stow_sh_option_values=() _stow_sh_option_briefs=()
 
     stow_sh::__read_usage
@@ -102,7 +103,7 @@ stow_sh::__usage_options() {
 # Usage: stow_sh::__brief description
 # Sets: REPLY
 stow_sh::__brief() {
-    local aside='^([^(]*) \([^)]*\) ([a-z].*)$'
+    local aside='^([^(]*) \([^)]*\) ([[:lower:]].*)$'
     REPLY="$1"
     while [[ "$REPLY" =~ $aside ]]; do
         REPLY="${BASH_REMATCH[1]} ${BASH_REMATCH[2]}"
@@ -460,4 +461,163 @@ SCRIPT
         stow_sh::__single_quote fish "${_stow_sh_option_briefs[i]}"
         printf '%s -d %s\n' "$line" "$REPLY"
     done
+}
+
+# --- Man page ---
+
+# Print the man page as man(7) roff.
+#
+# The usage text gives every section up to EXAMPLES. __print_man_tail prints the
+# sections that the usage text does not have. The title line has no date, so two
+# builds of one version are equal.
+#
+# Usage: stow_sh::print_man
+stow_sh::print_man() {
+    local i kind head text section="" is_first=true
+    stow_sh::__read_usage
+    # The last line of the text is the version, which the title line holds.
+    local count=$((${#_stow_sh_usage_kinds[@]} - 1))
+
+    printf '.TH STOW.SH 1 "" "stow.sh %s" "User Commands"\n' "$STOW_SH_VERSION"
+    # The first line of the text is "stow.sh — summary".
+    stow_sh::__roff_escape "${_stow_sh_usage_texts[0]#* — }"
+    printf '%s\n' '.SH NAME' "stow.sh \\- $REPLY" '.SH SYNOPSIS' .nf
+    for ((i = 1; i < count; i++)); do
+        [[ "${_stow_sh_usage_kinds[i]}" == syntax ]] || continue
+        stow_sh::__roff_syntax "${_stow_sh_usage_heads[i]}"
+        printf '%s\n' "$REPLY"
+    done
+    printf '%s\n' .fi '.SH DESCRIPTION'
+
+    for ((i = 1; i < count; i++)); do
+        kind="${_stow_sh_usage_kinds[i]}" head="${_stow_sh_usage_heads[i]}" text="${_stow_sh_usage_texts[i]}"
+        case "$kind" in
+            heading)
+                # The paragraphs before and after the synopsis are the description.
+                [[ "$head" != Usage ]] || continue
+                if [[ "$head" == Examples ]]; then
+                    printf '%s\n' '.SH EXAMPLES'
+                else
+                    [[ -n "$section" ]] || printf '%s\n' '.SH OPTIONS'
+                    stow_sh::__roff_escape "$head"
+                    printf '.SS %s\n' "$REPLY"
+                fi
+                section="$head" is_first=true
+                ;;
+            entry)
+                if [[ "$section" == Examples ]]; then
+                    stow_sh::__roff_escape "$head"
+                    REPLY="\\fB$REPLY\\fR"
+                else
+                    stow_sh::__roff_syntax "$head"
+                fi
+                printf '%s\n' .TP "$REPLY"
+                stow_sh::__roff_line "$text"
+                is_first=false
+                ;;
+            text)
+                [[ "$is_first" == true ]] || printf '%s\n' .PP
+                stow_sh::__roff_line "$text"
+                is_first=false
+                ;;
+        esac
+    done
+    stow_sh::__print_man_tail
+}
+
+# Print the sections of the man page that the usage text does not have.
+stow_sh::__print_man_tail() {
+    local name
+    cat << 'ROFF'
+.SH EXIT STATUS
+.TP
+\fB0\fR
+The run is complete.
+A list (\fB\-L\fR) gives 0 for each state of a file.
+A dry run (\fB\-n\fR) gives 0 if it finds no conflict.
+.TP
+\fB1\fR
+There is a conflict, an error, or a command line that is not correct.
+If stow.sh finds a conflict, it changes nothing.
+.SH ENVIRONMENT
+If one of these directories is in the target directory, it stays a real directory.
+stow.sh does not replace it with a symlink.
+The option \fB\-\-no\-xdg\fR stops this.
+ROFF
+    # shellcheck disable=SC2154  # set in xdg.sh
+    for name in "${_STOW_SH_XDG_VARS[@]}"; do
+        printf '%s\n' .TP "\\fB$name\\fR"
+        if [[ "$name" == XDG_CONFIG_HOME ]]; then
+            printf '%s\n' 'A directory that stays real, and the location of the custom conditions (default: \(ti/.config).'
+        else
+            printf '%s\n' 'A directory that stays real.'
+        fi
+    done
+    cat << 'ROFF'
+.SH FILES
+.TP
+\fIPACKAGE\fR/.stowignore
+The glob patterns of the files that stow.sh ignores in the package, one on each line.
+.TP
+$XDG_CONFIG_HOME/stow.sh/conditions/*.sh
+The custom conditions.
+.SH SEE ALSO
+\fBstow\fR(8)
+.PP
+The user guide: https://github.com/davetothek/stow.sh/tree/main/docs
+ROFF
+}
+
+# Escape text for roff.
+#
+# roff prints "-", "'", "~", "^" and "`" as other characters, which a user cannot
+# paste into a shell. The escapes give the ASCII characters.
+#
+# Usage: stow_sh::__roff_escape text
+# Sets: REPLY
+stow_sh::__roff_escape() {
+    REPLY="$1"
+    REPLY=${REPLY//\\/'\e'}
+    REPLY=${REPLY//-/'\-'}
+    REPLY=${REPLY//\'/'\(aq'}
+    REPLY=${REPLY//\~/'\(ti'}
+    REPLY=${REPLY//^/'\(ha'}
+    REPLY=${REPLY//\`/'\(ga'}
+    REPLY=${REPLY//—/'\(em'}
+    REPLY=${REPLY//→/'\(->'}
+}
+
+# Print one line of roff text. A line that starts with "." is a macro, unless "\&"
+# comes before it.
+#
+# Usage: stow_sh::__roff_line text
+stow_sh::__roff_line() {
+    stow_sh::__roff_escape "$1"
+    [[ "$REPLY" != .* ]] || REPLY="\\&$REPLY"
+    printf '%s\n' "$REPLY"
+}
+
+# Format the spellings of an option, or a line of the synopsis: the command and the
+# options in bold, the names in capital letters in italic.
+#
+# Usage: stow_sh::__roff_syntax text
+# Sets: REPLY
+stow_sh::__roff_syntax() {
+    local rest="$1" output="" token
+    while [[ -n "$rest" ]]; do
+        if [[ "$rest" =~ ^(--?[[:alpha:]][[:alpha:]-]*=?|stow\.sh) ]]; then
+            token="${BASH_REMATCH[0]}"
+            stow_sh::__roff_escape "$token"
+            output+="\\fB$REPLY\\fR"
+        elif [[ "$rest" =~ ^[[:upper:]]+ ]]; then
+            token="${BASH_REMATCH[0]}"
+            output+="\\fI$token\\fR"
+        else
+            token="${rest:0:1}"
+            stow_sh::__roff_escape "$token"
+            output+="$REPLY"
+        fi
+        rest="${rest#"$token"}"
+    done
+    REPLY="$output"
 }

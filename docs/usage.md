@@ -41,6 +41,7 @@ Output:
   --color=WHEN                auto | always | never
   -h, --help / --version
   --completion SHELL          Print a completion script: bash, zsh or fish
+  --man                       Print the man page
 ```
 
 ## Option rules
@@ -53,6 +54,21 @@ Output:
 - `--defer` and `--override` also take one regex each. You can write the regex as
   the next word or after `=`: `--defer=REGEX`.
 - A regex that is not correct is an error.
+
+## Man page
+
+`man stow.sh` shows the options, the exit status and the files, if you installed
+stow.sh with `make install`.
+
+`stow.sh --man` prints the page as roff. This command shows it without an
+installation:
+
+```bash
+stow.sh --man | man -l -
+```
+
+The `man` of macOS and BSD can have no `-l -`. Use `stow.sh --man | mandoc | less`
+there.
 
 ## Shell completion
 

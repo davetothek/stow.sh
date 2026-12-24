@@ -22,6 +22,7 @@ datarootdir ?= $(PREFIX)/share
 bashcompdir ?= $(datarootdir)/bash-completion/completions
 zshcompdir  ?= $(datarootdir)/zsh/site-functions
 fishcompdir ?= $(datarootdir)/fish/vendor_completions.d
+mandir      ?= $(datarootdir)/man
 
 INSTALL ?= install
 RM      ?= rm -f
@@ -41,6 +42,7 @@ BUNDLE        := $(DIST)/stow.sh
 BASH_COMPLETION := $(DIST)/completions/stow.sh
 ZSH_COMPLETION  := $(DIST)/completions/_stow.sh
 FISH_COMPLETION := $(DIST)/completions/stow.sh.fish
+MAN_PAGE        := $(DIST)/stow.sh.1
 
 # A failing command leaves no half-written target file.
 .DELETE_ON_ERROR:
@@ -48,7 +50,7 @@ FISH_COMPLETION := $(DIST)/completions/stow.sh.fish
 # $(call require,tool,hint) — abort with a clear message when a tool is missing.
 require = @command -v $(1) >/dev/null 2>&1 || { echo >&2 "ERROR: $(1) not found. $(2)"; exit 1; }
 
-.PHONY: help all install uninstall hooks lint fmt test bundle completions toc clean release vars print-vars
+.PHONY: help all install uninstall hooks lint fmt test bundle completions man toc clean release vars print-vars
 
 help: ## Show this help
 	@echo "Usage: make <target> [PREFIX=... DESTDIR=...]"
@@ -59,7 +61,7 @@ all: help
 
 # ── Install ─────────────────────────────────────────────────────────────────
 
-install: completions ## Install (~/.local, or /usr/local as root)
+install: completions man ## Install (~/.local, or /usr/local as root)
 	@echo "Installing $(PROJECT) → bin: $(BINDIR)  data: $(DATADIR)"
 	$(INSTALL) -d "$(BINDIR)" "$(DATADIR)/src" "$(DATADIR)/conditions.d"
 	$(INSTALL) -m 755 src/main.sh "$(DATADIR)/src/"
@@ -72,6 +74,8 @@ install: completions ## Install (~/.local, or /usr/local as root)
 	$(INSTALL) -m 644 "$(BASH_COMPLETION)" "$(DESTDIR)$(bashcompdir)/"
 	$(INSTALL) -m 644 "$(ZSH_COMPLETION)" "$(DESTDIR)$(zshcompdir)/"
 	$(INSTALL) -m 644 "$(FISH_COMPLETION)" "$(DESTDIR)$(fishcompdir)/"
+	$(INSTALL) -d "$(DESTDIR)$(mandir)/man1"
+	$(INSTALL) -m 644 "$(MAN_PAGE)" "$(DESTDIR)$(mandir)/man1/"
 
 uninstall: ## Remove an installed copy
 	$(RM) "$(BINDIR)/$(PROJECT)"
@@ -79,10 +83,12 @@ uninstall: ## Remove an installed copy
 	$(RM) "$(DESTDIR)$(bashcompdir)/$(notdir $(BASH_COMPLETION))"
 	$(RM) "$(DESTDIR)$(zshcompdir)/$(notdir $(ZSH_COMPLETION))"
 	$(RM) "$(DESTDIR)$(fishcompdir)/$(notdir $(FISH_COMPLETION))"
+	$(RM) "$(DESTDIR)$(mandir)/man1/$(notdir $(MAN_PAGE))"
 
 vars: ## Print the resolved install paths
 	@printf '%-11s = %s\n' PREFIX "$(PREFIX)" bindir "$(bindir)" datadir "$(datadir)" \
 		bashcompdir "$(bashcompdir)" zshcompdir "$(zshcompdir)" fishcompdir "$(fishcompdir)" \
+		mandir "$(mandir)" \
 		DESTDIR "$(DESTDIR)" BINDIR "$(BINDIR)" DATADIR "$(DATADIR)"
 
 print-vars: vars
@@ -121,6 +127,12 @@ $(FISH_COMPLETION): completion_shell := fish
 $(BASH_COMPLETION) $(ZSH_COMPLETION) $(FISH_COMPLETION): bin/stow.sh $(wildcard src/*.sh)
 	@mkdir -p "$(@D)"
 	bin/stow.sh --completion $(completion_shell) > "$@"
+
+man: $(MAN_PAGE) ## Build the man page into dist/
+
+$(MAN_PAGE): bin/stow.sh $(wildcard src/*.sh)
+	@mkdir -p "$(@D)"
+	bin/stow.sh --man > "$@"
 
 toc: ## Regenerate the README table of contents
 	@scripts/update_toc.sh README.md
