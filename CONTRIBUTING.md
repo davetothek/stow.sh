@@ -6,7 +6,10 @@ You need these tools:
 
 | Tool | Use |
 |------|-----|
-| Bash 4.4 or later, GNU coreutils, GNU findutils | Run stow.sh |
+| Bash 4.4 or later | Run stow.sh |
+| `find`, `readlink`, `sort`, `xargs`, `ln`, `mv` (GNU, BSD or BusyBox) | Run stow.sh |
+| git | The git filter and many tests |
+| GNU make | Run the `Makefile` targets |
 | [bats-core](https://github.com/bats-core/bats-core) | Run the tests |
 | [shellcheck](https://www.shellcheck.net/) 0.11.0 | Find defects in the shell code |
 | [shfmt](https://github.com/mvdan/sh) 3.15.0 | Format the shell code. `.editorconfig` holds its rules |
@@ -19,6 +22,9 @@ are the same as the versions that CI installs. If you have
 ```bash
 mise install
 ```
+
+On macOS, the Bash of the system is too old. Install a new one with
+`brew install bash`. On FreeBSD, use `gmake` in place of `make`.
 
 If a tool is missing:
 
@@ -78,27 +84,57 @@ The tests are in these files:
 
 | File | Tests |
 |------|-------|
-| `test/args.bats` | The command-line arguments |
+| `test/args.bats` | The command-line arguments, `.stowrc`, the option sync |
 | `test/conditions.bats` | Annotations, conditions, plugins |
 | `test/dotfiles.bats` | The `--dotfiles` names |
 | `test/filter.bats` | The filters: `.stowignore`, git, regex, glob |
 | `test/fold.bats` | Directory folding, barriers, ignored files |
+| `test/generate.bats` | The completion scripts and the man page |
 | `test/integration.bats` | Full runs of `bin/stow.sh` |
+| `test/list.bats` | The list action |
 | `test/path.bats` | Path and directory helpers |
 | `test/scan.bats` | The scan of a package directory |
 | `test/stow.bats` | The stow and unstow operations |
+| `test/version.bats` | The check of the Bash version |
 | `test/xdg.bats` | The XDG barriers |
+
+`test/helpers.bash` contains the functions that the test files share.
 
 After each change, run `make test`. If a test fails, correct the cause before
 you continue.
+
+### Portability tests
+
+The tests run with GNU, BSD and BusyBox tools.
+
+- Do not use an option that only GNU tools have. Use the functions of
+  `test/helpers.bash`.
+- Run `make test-portable` after a change to the code that reads links. It runs the
+  tests with `STOW_SH_PORTABLE=1`.
+- With `STOW_SH_PORTABLE=1`, stow.sh reads each link alone and does not use
+  `readlink -z`.
+
+## Adding an option
+
+A new option needs these four changes:
+
+1. A `case` branch in `stow_sh::__parse_options` in `src/args.sh`.
+2. An entry in the usage text in `src/args.sh`. The completion and the man page come
+   from this text. The comment above `stow_sh::usage_text` gives the format.
+3. A line in the first code block of `docs/usage.md`.
+4. A class for `.stowrc`. Add the option to the `allowed` list in `test/args.bats`,
+   or to `_STOW_SH_RC_REFUSED` in `src/args.sh`.
+
+If the option takes a value, also add it to `_STOW_SH_VALUE_LONGS` or
+`_STOW_SH_VALUE_SHORTS`. The sync tests in `test/args.bats` find what is missing.
 
 ## Project structure
 
 ```
 bin/stow.sh          CLI entrypoint — sets STOW_ROOT, execs main.sh
 src/
-  main.sh            Orchestrator — scan → filter → fold → stow/unstow
-  args.sh            CLI argument parsing, path setup, getters
+  main.sh            Orchestrator — scan → filter → fold → stow/unstow, or list
+  args.sh            CLI and .stowrc parsing, usage text, path setup
   log.sh             Logging (color, debug levels, stderr, user reports)
   path.sh            Path and directory helpers
   filter.sh          Path filtering (stowignore / git / regex / glob)
@@ -106,10 +142,12 @@ src/
   fold.sh            Directory folding + target resolution
   resolve.sh         Package resolution: scan → filter → fold, cached
   stow.sh            Stow/unstow operations, conflict handling, auto-unfold
+  list.sh            The list action (-L)
+  generate.sh        Shell completion and man page
   xdg.sh             XDG fold barrier detection
   dotfiles.sh        --dotfiles name translation
   conditions.sh      Annotation parsing, condition evaluation, plugin loader
-  version.sh         Version constant
+  version.sh         Version constant, check of the Bash version
 conditions.d/        Built-in condition plugins
 hooks/               Git hooks (commit-msg validation, pre-commit lint+test)
 scripts/
@@ -133,22 +171,29 @@ bin/stow.sh  →  sets STOW_ROOT  →  exec src/main.sh "$@"
                                           │
                                        main()
                                           │
-                    parse_args → setup_paths → compute_xdg_barriers
+                    parse_args (.stowrc, then command line) → setup_paths
+                                          │
+                    -L: list_packages, then exit
+                                          │
+                    compute_xdg_barriers
                                           │
                   two passes (pre-flight, then apply), each over
                   unstow, restow, stow — for each package:
                                 load_stowignore
                                 scan_package      (find -type f)
                                 filter_candidates (stowignore + git + regex + glob)
-                                fold_targets      (stow only)
+                                fold_targets      (stow and restow only)
                                 stow/unstow/restow_package
 ```
+
+`version.sh` is the first module. It must stay valid in Bash 3.2, so that an old
+Bash can print its message.
 
 stow.sh does each run in two passes. The first pass is the pre-flight: it
 changes nothing, and it finds the conflicts. The second pass makes the changes.
 
-`AGENTS.md` gives the details of the pre-flight, directory folding and stale
-fold points.
+`AGENTS.md` gives the details of the pre-flight, directory folding, stale fold
+points and portability.
 
 ### Module dependency graph
 
@@ -157,17 +202,20 @@ main.sh
   ├── version.sh    (no deps)
   ├── log.sh        (no deps)
   ├── path.sh       (no deps)
-  ├── args.sh       (→ log.sh, → path.sh)
+  ├── args.sh       (→ log.sh, → path.sh, → generate.sh)
   ├── conditions.sh (→ log.sh; loads conditions.d/*.sh + user plugins)
   ├── filter.sh     (→ log.sh, reads args.sh state)
   ├── scan.sh       (→ log.sh)
   ├── fold.sh       (→ log.sh, → path.sh, → args.sh)
-  ├── xdg.sh        (→ log.sh, reads XDG_* env vars)
+  ├── xdg.sh        (→ log.sh, → path.sh, reads XDG_* env vars)
   ├── dotfiles.sh   (→ args.sh)
   ├── resolve.sh    (→ log.sh, → path.sh, → args.sh, → filter.sh, → scan.sh, → fold.sh,
   │                  → conditions.sh, → dotfiles.sh)
-  └── stow.sh       (→ log.sh, → args.sh, → path.sh, → conditions.sh, → dotfiles.sh, → fold.sh,
-                     → resolve.sh)
+  ├── stow.sh       (→ log.sh, → args.sh, → path.sh, → conditions.sh, → dotfiles.sh, → fold.sh,
+  │                  → filter.sh, → resolve.sh)
+  ├── list.sh       (→ log.sh, → args.sh, → path.sh, → conditions.sh, → scan.sh, → resolve.sh,
+  │                  → stow.sh)
+  └── generate.sh   (→ args.sh, reads version.sh and xdg.sh)
 ```
 
 ### Naming conventions
@@ -205,7 +253,8 @@ test(integration): add auto-unfold end-to-end tests
 
 ## Shell style
 
-- **shellcheck:** the code must have no shellcheck findings. Run `make lint`.
+- **shellcheck:** the code must have no shellcheck findings. Run `make lint`. It
+  also examines the bash completion script.
 - **shfmt:** format the code with `make fmt`. `.editorconfig` holds the rules.
 - **Indentation:** use 4 spaces.
 - **Error mode:** each entry point sets `set -euo pipefail`.
@@ -235,8 +284,18 @@ GitHub Actions runs these workflows:
 
 | Workflow | Starts on | Does |
 |----------|-----------|------|
-| `.github/workflows/ci.yml` | Each pull request, and each push to `main` | `make lint` and `make test` |
+| `.github/workflows/ci.yml` | Each pull request, and each push to `main` | The jobs below |
 | `.github/workflows/release.yml` | A `v*` tag | `make lint`, `make test`, then the release files |
+
+`ci.yml` has these jobs:
+
+| Job | Does |
+|-----|------|
+| `lint` | `make lint` |
+| `test` | `make test` |
+| `test-portable` | `make test-portable` |
+| `test-bash44` | `make test` with Bash 4.4 and BusyBox tools |
+| `test-macos` | `make test` on macOS, and the message of the old Bash |
 
 The release workflow adds three files to the GitHub Release:
 

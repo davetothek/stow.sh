@@ -14,7 +14,8 @@
 # Scan a package directory and output all file paths.
 #
 # Usage: stow_sh::scan_package /absolute/path/to/package
-# Output: absolute file paths, each terminated by NUL
+# Output: absolute file paths in byte order, each terminated by NUL
+# Returns: 1 if the directory is missing, or if it cannot be read completely
 stow_sh::scan_package() {
     local pkg_dir="$1"
 
@@ -27,5 +28,11 @@ stow_sh::scan_package() {
 
     # Only regular files — directories are excluded; the fold phase
     # reconstructs directory structure from file paths.
-    find "$pkg_dir" -mindepth 1 -type f -print0
+    #
+    # The order of find is the order on the disk. The sort makes a run on the
+    # same files give the same result on each system.
+    (
+        set -o pipefail
+        find "$pkg_dir" -mindepth 1 -type f -print0 | LC_ALL=C sort -z
+    )
 }

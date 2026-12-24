@@ -8,10 +8,23 @@
 # orchestrator. This file is the user-facing command; it should be
 # symlinked or added to $PATH.
 #
-# No dependencies (bootstraps STOW_ROOT for all other modules).
+# The syntax must be valid in Bash 3.2, so that version.sh can print its message
+# there.
+#
+# Depends on: version.sh (the check of the Bash version)
 
 set -euo pipefail
 
-STOW_ROOT="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)"
+# Follow the symlinks to this file one by one, because not each readlink has -f.
+script="${BASH_SOURCE[0]}"
+[[ "$script" == /* ]] || script="$PWD/$script"
+while [[ -L "$script" ]]; do
+    link="$(readlink "$script")"
+    [[ "$link" == /* ]] || link="${script%/*}/$link"
+    script="$link"
+done
+STOW_ROOT="$(cd -P "${script%/*}/.." && pwd)"
+
+source "$STOW_ROOT/src/version.sh"
 
 exec "${STOW_ROOT}/src/main.sh" "$@"

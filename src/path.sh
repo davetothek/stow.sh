@@ -5,9 +5,10 @@
 
 # path.sh — path and directory helpers
 #
-# Pure-bash counterparts of dirname, realpath --relative-to, and ls -A for
-# the per-target hot loops, where a subprocess for each path is too slow. The
-# exception is __canonical_path, which runs readlink.
+# Pure-bash counterparts of dirname, realpath, realpath --relative-to, and ls -A.
+# They need no tool that a platform can lack, and a subprocess for each path is
+# too slow in the per-target hot loops. __canonical_path runs one readlink for
+# each symlink on the way, and none for a path without a symlink.
 #
 # A helper that computes a value sets a _stow_sh_* variable, because a
 # command substitution would fork. The next call overwrites the variable, so
@@ -15,15 +16,96 @@
 #
 # Depends on: nothing
 
-# Resolve all symlinks of a path: sets _stow_sh_canonical, or the empty string
-# if a parent directory does not exist.
+# Check if the run must not use an option that only some platforms have.
+# STOW_SH_PORTABLE=1 is a test hook: it selects the fallback on each platform.
 #
-# A command substitution would drop a newline at the end of the path.
+# Usage: stow_sh::__is_portable
+# Returns: 0 if only the fallbacks may run, 1 otherwise
+stow_sh::__is_portable() {
+    [[ "${STOW_SH_PORTABLE:-}" == 1 ]]
+}
+
+# Read the content of a symlink: sets _stow_sh_link_text, or the empty string if
+# the path is not a symlink.
 #
-# Usage: stow_sh::__canonical_path /path/to/file
+# -n keeps readlink from adding a newline, and "read" takes all bytes up to the
+# end of the output. A command substitution would drop a newline at the end of
+# the content.
+#
+# Usage: stow_sh::__read_link /path/to/symlink
+#        echo "$_stow_sh_link_text"
+stow_sh::__read_link() {
+    IFS= read -r -d '' _stow_sh_link_text < <(readlink -n -- "$1") || true
+}
+
+# Number of symlinks that the resolution of one path follows at most. Linux has
+# the same limit, so a path beyond it cannot be opened.
+readonly _STOW_SH_MAX_SYMLINKS=40
+
+# Make a path absolute and canonical: sets _stow_sh_canonical, or the empty
+# string if the path cannot be resolved.
+#
+# The mode decides what happens to symlinks and to missing components:
+#   parents — resolve all symlinks. Each component except the last must exist, and
+#             a component with a "/" after it must be a directory. This is
+#             `readlink -f`.
+#   missing — resolve all symlinks. Any component can be missing. A symlink of a
+#             loop stays as it is. This is `realpath -m`.
+#   lexical — keep the symlinks, and do not read the disk. This is
+#             `realpath -ms`.
+#
+# Usage: stow_sh::__canonical_path /path/to/file [parents|missing|lexical]
 #        echo "$_stow_sh_canonical"
 stow_sh::__canonical_path() {
-    IFS= read -r -d '' _stow_sh_canonical < <(readlink -z -f -- "$1") || true
+    local rest="$1" mode="${2:-parents}"
+    local resolved="" name links=0
+    _stow_sh_canonical=""
+    [[ -n "$rest" ]] || return 0
+
+    if [[ "$rest" != /* ]]; then
+        IFS= read -r -d '' resolved < <(pwd -P) || true
+        resolved="${resolved%$'\n'}"
+        [[ -n "$resolved" ]] || return 0
+        resolved="${resolved%/}"
+    fi
+
+    # resolved holds the finished part, without a "/" at the end: the root is the
+    # empty string. rest holds the components to go, with the "/" before each.
+    while true; do
+        rest="${rest#"${rest%%[!/]*}"}"
+        [[ -n "$rest" ]] || break
+        name="${rest%%/*}"
+        rest="${rest#"$name"}"
+        case "$name" in
+            .) continue ;;
+            ..)
+                resolved="${resolved%/*}"
+                continue
+                ;;
+        esac
+
+        if [[ "$mode" != lexical && -L "$resolved/$name" ]]; then
+            links=$((links + 1))
+            if [[ $links -le $_STOW_SH_MAX_SYMLINKS ]]; then
+                stow_sh::__read_link "$resolved/$name"
+                [[ -n "$_stow_sh_link_text" ]] || return 0
+                rest="$_stow_sh_link_text$rest"
+                [[ "$rest" != /* ]] || resolved=""
+                continue
+            fi
+            [[ "$mode" == missing ]] || return 0
+        elif [[ "$mode" == parents ]]; then
+            if [[ -e "$resolved/$name" ]]; then
+                [[ -z "$rest" || -d "$resolved/$name" ]] || return 0
+            else
+                # Only the last component can be missing. In a directory without
+                # search permission, nothing shows that it is.
+                [[ "$rest" != *[!/]* && -x "${resolved:-/}" ]] || return 0
+            fi
+        fi
+        resolved+="/$name"
+    done
+    _stow_sh_canonical="${resolved:-/}"
 }
 
 # Pure-bash dirname: sets _stow_sh_parent to the parent of $1.
@@ -43,11 +125,9 @@ stow_sh::__parent_of() {
 }
 
 # Pure-bash relative path: sets _stow_sh_rel to the path of $2 relative to
-# directory $1. Equivalent to `realpath -m --relative-to="$1" "$2"` when both
-# inputs are canonical absolute paths (no symlink components, no . or ..).
-#
-# Callers must fall back to realpath when a path component may be a symlink
-# (textual and canonical parents diverge there).
+# directory $1. Both inputs must be canonical absolute paths (no symlink
+# components, no . or ..), because the comparison is textual. __canonical_path
+# makes such a path.
 #
 # Usage: stow_sh::__relpath "/home/u/target/.config" "/home/u/pkgs/big/file"
 #        echo "$_stow_sh_rel"   # → "../../pkgs/big/file"

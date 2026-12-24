@@ -681,3 +681,22 @@ fold_all() {
     [ "$status" -eq 0 ]
     [ "$output" = $'d\t1' ]
 }
+
+# --- Output order ---
+
+@test "fold_targets sorts in byte order in each locale" {
+    create_pkg_files b B a .c $'a\nb' 'd e/f' other
+    export LC_ALL=en_US.UTF-8
+    local -a targets
+    mapfile -d '' -t targets < <(stow_sh::fold_targets "$TEST_PKG" -- b B a .c $'a\nb' 'd e/f')
+    [ "${#targets[@]}" -eq 6 ]
+    [ "${targets[*]}" = $'.c B a a\nb b d e' ]
+}
+
+@test "fold_targets folds a deep directory with a TAB or a newline in its name" {
+    create_pkg_files $'t\tb/x\ny/f' $'t\tb/g'
+    local -a targets
+    mapfile -d '' -t targets < <(stow_sh::fold_targets "$TEST_PKG" -- $'t\tb/x\ny/f' $'t\tb/g')
+    [ "${#targets[@]}" -eq 1 ]
+    [ "${targets[0]}" = $'t\tb' ]
+}

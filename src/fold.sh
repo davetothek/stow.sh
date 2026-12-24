@@ -233,15 +233,17 @@ stow_sh::fold_targets() {
     #   - All entries on disk under it are accounted for (completeness check)
     local -a sorted_dirs=()
     local d
-    # Sort by number of slashes (depth), deepest first
+    # Sort by number of slashes (depth), deepest first. The loop below cuts the
+    # depth and the TAB off each record.
     mapfile -d '' -t sorted_dirs < <(for d in "${!ancestor_dirs[@]}"; do
         local slashes="${d//[^\/]/}"
         printf '%d\t%s\0' "${#slashes}" "$d"
-    done | sort -z -t$'\t' -k1,1rn | cut -z -f2-)
+    done | LC_ALL=C sort -z -t$'\t' -k1,1rn)
 
     local -A foldable_dirs
     local -A covered_dirs # dirs whose entire subtree is accounted for
     for dir in "${sorted_dirs[@]}"; do
+        dir="${dir#*$'\t'}"
         if [[ -n "${tainted_dirs[$dir]+set}" ]]; then
             stow_sh::log debug 3 "Dir '$dir' is tainted — not foldable"
             continue
@@ -288,10 +290,12 @@ stow_sh::fold_targets() {
         fi
     done
 
-    # Output sorted results. printf writes one empty record for an empty array,
-    # and a caller reads that record as a target with an empty name.
+    # Output the results in byte order, the same on each platform and in each
+    # locale. GNU, BSD, macOS and BusyBox all have sort -z. printf writes one empty
+    # record for an empty array, and a caller reads that record as a target with
+    # an empty name.
     if [[ ${#results[@]} -eq 0 ]]; then
         return 0
     fi
-    printf '%s\0' "${results[@]}" | sort -z
+    printf '%s\0' "${results[@]}" | LC_ALL=C sort -z
 }

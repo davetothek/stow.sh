@@ -6,6 +6,7 @@ load helpers
 
 setup() {
     source "$BATS_TEST_DIRNAME/../src/log.sh"
+    source "$BATS_TEST_DIRNAME/../src/path.sh"
     source "$BATS_TEST_DIRNAME/../src/xdg.sh"
 }
 

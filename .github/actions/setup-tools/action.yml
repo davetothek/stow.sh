@@ -7,10 +7,18 @@ description: Install the bats, shellcheck and shfmt versions that `make lint` an
 # github.com — the one host a runner can always reach. Callers set
 # timeout-minutes on the step.
 #
+# The shellcheck and shfmt downloads are Linux x86-64 binaries. A job that only
+# runs the tests, also on another platform, sets lint-tools to "false".
+#
 # Each tool is pinned, and mise.toml names the same releases, so a lint result
 # is the same on a runner and on a contributor's machine. /usr/local/bin comes
 # before /usr/bin on PATH, so the pinned shellcheck wins over the one that the
 # runner image ships.
+inputs:
+  lint-tools:
+    description: Install shellcheck and shfmt too ("true" or "false")
+    default: "true"
+
 runs:
   using: composite
   steps:
@@ -22,6 +30,7 @@ runs:
         bats --version
 
     - name: Install shellcheck
+      if: inputs.lint-tools == 'true'
       shell: bash
       env:
         SHELLCHECK_VERSION: v0.11.0
@@ -35,6 +44,7 @@ runs:
         shellcheck --version | grep -F "version: ${SHELLCHECK_VERSION#v}"
 
     - name: Install shfmt
+      if: inputs.lint-tools == 'true'
       shell: bash
       env:
         SHFMT_VERSION: v3.15.0

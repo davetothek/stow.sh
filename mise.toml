@@ -2,8 +2,8 @@
 # Copyright (c) 2025 David Kristiansen
 
 # Development toolchain for stow.sh itself. stow.sh has no runtime
-# dependencies beyond bash and coreutils — these are only needed to lint
-# and test it.
+# dependencies beyond Bash 4.4 and the standard tools of the system — these are
+# only needed to lint and test it.
 #
 # `make lint` needs shellcheck and shfmt, and `make test` needs bats. Each
 # target aborts when a tool is missing. The pre-commit hook skips a target

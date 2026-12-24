@@ -59,10 +59,24 @@ Notes on `os` and `os-like`:
   variants of one file, use one level only: the kernel, the family, or the
   distribution. Two variants that are true at the same time are a conflict.
 
+On macOS and BSD:
+
+- `os.<name>` uses the kernel name from `uname -s`. Use `os.darwin` for macOS and
+  `os.freebsd` for FreeBSD.
+- `os-like.<name>` reads only `/etc/os-release`. It is always false if the system
+  does not have that file. macOS does not have it.
+- `laptop` reads the batteries in `/sys`, which only Linux has. `laptop` is
+  always false on macOS and BSD, also on a portable computer. `desktop` is always
+  true there.
+- `docker` is false, because `/.dockerenv` does not exist.
+- `container` is false, unless the environment variable `container` has a value.
+- `wsl` is false, because `/proc/version` does not exist.
+
 ## Custom conditions
 
 When stow.sh starts, it reads each `.sh` file in
-`$XDG_CONFIG_HOME/stow.sh/conditions/`.
+`$XDG_CONFIG_HOME/stow.sh/conditions/`. If `XDG_CONFIG_HOME` is not set, the
+directory is `~/.config/stow.sh/conditions/`.
 
 To add a condition:
 

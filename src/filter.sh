@@ -84,7 +84,6 @@ stow_sh::reset_stowignore() {
 stow_sh::match_stowignore() {
     local path="$1"
 
-    # Always exclude the .stowignore file itself
     if [[ "${path##*/}" == ".stowignore" ]]; then
         return 0
     fi
@@ -190,16 +189,25 @@ stow_sh::__build_git_ignored_set() {
         | git -C "$pkg_dir" check-ignore -z -n --verbose --stdin 2> /dev/null)
 }
 
+# Check if a value matches any regex of a list.
+#
+# Usage: stow_sh::__matches_any_regex value array_name
+# Returns: 0 on a match, 1 otherwise
+stow_sh::__matches_any_regex() {
+    local value="$1" regex
+    local -n _regexes="$2"
+    for regex in "${_regexes[@]}"; do
+        [[ "$value" =~ $regex ]] && return 0
+    done
+    return 1
+}
+
 # Check if a path matches any user-supplied regex ignore pattern (-i).
 #
 # Usage: stow_sh::match_regex_ignore path
 # Returns: 0 if matched (should ignore), 1 otherwise
 stow_sh::match_regex_ignore() {
-    local path="$1" pattern
-    for pattern in "${_stow_sh_ignore[@]}"; do
-        [[ "$path" =~ $pattern ]] && return 0
-    done
-    return 1
+    stow_sh::__matches_any_regex "$1" _stow_sh_ignore
 }
 
 # Check if a path matches any user-supplied glob ignore pattern (-I).
@@ -227,10 +235,23 @@ stow_sh::__match_git_ignored() {
     [[ "$_stow_sh_git_mode" == true && -n "${git_ignored[$1]+set}" ]]
 }
 
+# Check if a path is the .stowrc file that holds the options of stow.sh. That is
+# the one at the root of a package that is the source directory. Each other .stowrc
+# is package content, for example the ~/.stowrc of GNU Stow.
+#
+# Reads pkg_dir from the calling stow_sh::filter_candidates.
+#
+# Usage: stow_sh::__match_own_stowrc path
+# Returns: 0 if matched (should ignore), 1 otherwise
+stow_sh::__match_own_stowrc() {
+    [[ "$1" == ".stowrc" && "$pkg_dir" -ef "${_stow_sh_source:-}" ]]
+}
+
 # The filter layers in evaluation order, one "name:predicate" entry each. A
 # predicate takes a path and returns 0 to exclude it.
 _stow_sh_filter_layers=(
     ".stowignore:stow_sh::match_stowignore"
+    ".stowrc:stow_sh::__match_own_stowrc"
     "gitignore:stow_sh::__match_git_ignored"
     "regex ignore:stow_sh::match_regex_ignore"
     "glob ignore:stow_sh::match_glob_ignore"

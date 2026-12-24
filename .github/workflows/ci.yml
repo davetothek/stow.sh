@@ -53,3 +53,103 @@ jobs:
           git config --global user.email "ci@stow.sh"
           git config --global user.name "CI"
           make test
+
+  # The same suite with the fallbacks for tools that lack the GNU options.
+  test-portable:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up tools
+        uses: ./.github/actions/setup-tools
+        timeout-minutes: 4
+        with:
+          lint-tools: "false"
+
+      - name: Test
+        run: |
+          git config --global user.email "ci@stow.sh"
+          git config --global user.name "CI"
+          make test-portable
+
+  # The oldest Bash that stow.sh supports, on Alpine with BusyBox tools. GNU
+  # coreutils and findutils must stay out of the image: their absence is the
+  # point of the job.
+  test-bash44:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # The step leaves its bats clone in RUNNER_TEMP, and the container uses it.
+      - name: Set up bats
+        uses: ./.github/actions/setup-tools
+        timeout-minutes: 4
+        with:
+          lint-tools: "false"
+
+      - name: Pull the image
+        timeout-minutes: 5
+        run: docker pull bash:4.4
+
+      # Docker creates /.dockerenv, which makes the docker condition true. The
+      # suite tests the case where it is false, so the file goes away first.
+      - name: Test
+        run: |
+          docker run --rm -v "$PWD:/w" -v "$RUNNER_TEMP/bats-core:/bats:ro" -w /w bash:4.4 sh -c '
+            set -eu
+            timeout 240 apk add --no-cache git make
+            bash --version | head -n 1
+            busybox | head -n 1
+            readlink --help 2>&1 | head -n 1
+            rm -f /.dockerenv
+            git config --global user.email "ci@stow.sh"
+            git config --global user.name "CI"
+            git config --global --add safe.directory /w
+            PATH="/bats/bin:$PATH" make test
+          '
+
+  # BSD tools. The Bash of macOS is 3.2, so the suite runs with the one from
+  # Homebrew, and the last step checks the message that the old one gives.
+  test-macos:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Bash
+        timeout-minutes: 10
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+          HOMEBREW_NO_INSTALL_CLEANUP: "1"
+        run: |
+          brew install bash
+          echo "$(brew --prefix)/bin" >> "$GITHUB_PATH"
+
+      - name: Set up tools
+        uses: ./.github/actions/setup-tools
+        timeout-minutes: 4
+        with:
+          lint-tools: "false"
+
+      - name: Test
+        run: |
+          bash --version
+          git config --global user.email "ci@stow.sh"
+          git config --global user.name "CI"
+          make test
+
+      - name: Check the message of an old Bash
+        run: |
+          make bundle
+          for entry in bin/stow.sh src/main.sh dist/stow.sh; do
+            status=0
+            output="$(/bin/bash "$entry" --version 2>&1)" || status=$?
+            echo "$entry: $output (exit $status)"
+            [ "$status" -eq 1 ]
+            [ "$output" = "stow.sh needs Bash 4.4 or later (this is 3.2)" ]
+          done
