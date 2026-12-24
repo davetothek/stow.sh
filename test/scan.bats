@@ -108,3 +108,16 @@ teardown() {
         rm -rf "$TEST_PKG/odd"
     done
 }
+
+@test "scan_package gives byte order, whatever the order on the disk" {
+    local -a files=() sorted=()
+    local name
+    for name in m z a Z .b 10 9 'a b' a-b é _ d/x d.x; do
+        mkdir -p "$(dirname "$TEST_DIR/order/$name")"
+        touch "$TEST_DIR/order/$name"
+    done
+    mapfile -d '' -t files < <(stow_sh::scan_package "$TEST_DIR/order")
+    mapfile -d '' -t sorted < <(printf '%s\0' "${files[@]}" | LC_ALL=C sort -z)
+    [ "${#files[@]}" -eq 13 ]
+    [ "${files[*]}" = "${sorted[*]}" ]
+}

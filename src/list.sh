@@ -54,7 +54,7 @@ stow_sh::__list_package() {
 
     local -a candidates=() files=() entries=()
     stow_sh::__candidates_into candidates "$pkg_dir" || return 1
-    stow_sh::__read_paths files stow_sh::__scan_sorted "$pkg_dir" || return 1
+    stow_sh::__read_paths files stow_sh::scan_package "$pkg_dir" || return 1
 
     local -A candidate_set=()
     local file kind link_path
@@ -81,16 +81,6 @@ stow_sh::__list_package() {
     done
     return 0
 }
-
-# Scan a package and sort its files in byte order.
-#
-# Usage: stow_sh::__scan_sorted pkg_dir
-# Output: absolute file paths, each terminated by NUL
-# Returns: 1 if the scan failed
-stow_sh::__scan_sorted() (
-    set -o pipefail
-    stow_sh::scan_package "$1" | LC_ALL=C sort -z
-)
 
 # Print one record. The color applies to the state only.
 #
