@@ -1597,8 +1597,9 @@ _two_packages() {
 # Put a readlink without -z before the real one on PATH. Each call adds a line to
 # $TEST_DIR/calls.
 #
-# Usage: _fake_readlink many|one
-#   many — takes several files and ends each record with a newline, as on BSD
+# Usage: _fake_readlink many|bsd|one
+#   many — takes several files and ends each record with a newline
+#   bsd — the same, but adds no newline to a content that ends with one
 #   one — takes one file only, as in BusyBox
 _fake_readlink() {
     local real
@@ -1612,10 +1613,11 @@ case "\$1" in
     -n) newline=no && shift ;;
 esac
 [ "\$1" != -- ] || shift
-[ $1 = many ] || [ \$# -eq 1 ] || exit 1
+[ $1 != one ] || [ \$# -eq 1 ] || exit 1
 for path; do
     "$real" -n -- "\$path" || exit 1
-    [ \$newline = no ] || echo
+    [ \$newline = yes ] || continue
+    [ $1 = bsd ] && [ -z "\$("$real" -n -- "\$path" | tail -c 1)" ] || echo
 done
 EOF
     chmod +x "$TEST_DIR/bin/readlink"
@@ -1633,11 +1635,11 @@ EOF
     [ -s "$TEST_DIR/calls" ] || skip "needs an xargs that finds readlink on PATH"
     rm "$TEST_DIR/calls"
 
-    for kind in native many one portable; do
+    for kind in native many bsd one portable; do
         rm -f "$TEST_DIR/bin/readlink"
         unset STOW_SH_PORTABLE
         case "$kind" in
-            many | one) _fake_readlink "$kind" ;;
+            many | bsd | one) _fake_readlink "$kind" ;;
             portable) export STOW_SH_PORTABLE=1 ;;
         esac
 
@@ -1646,7 +1648,7 @@ EOF
         _stow_sh_readlink_cache=()
         PATH="$TEST_DIR/bin:$REAL_PATH"
         stow_sh::__prime_readlink_cache "$TARGET_DIR" "${names[@]:0:3}"
-        [[ "$kind" != many ]] || [ "${#_stow_sh_readlink_cache[@]}" -eq 3 ]
+        [[ "$kind" != many && "$kind" != bsd ]] || [ "${#_stow_sh_readlink_cache[@]}" -eq 3 ]
         stow_sh::__prime_readlink_cache "$TARGET_DIR" "${names[@]}"
         for name in "${names[@]}"; do
             stow_sh::__readlink_cached "$TARGET_DIR/$name"
@@ -1654,7 +1656,8 @@ EOF
         done
         PATH="$REAL_PATH"
     done
-    # many: two attempts for three links, two for the last one, and one alone.
+    # many: two attempts and the comparison for three links, two attempts for the
+    # last one, and one alone. bsd: also the comparison for the last one.
     # one: two attempts each time, and four links alone.
-    [ "$(grep -c call "$TEST_DIR/calls")" -eq 13 ]
+    [ "$(grep -c call "$TEST_DIR/calls")" -eq 21 ]
 }

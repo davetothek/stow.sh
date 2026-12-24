@@ -356,6 +356,7 @@ stow_sh::__prime_readlink_cache() {
 
     local target link_path
     local -a links=() contents=()
+    local joined
     for target in "$@"; do
         [[ -z "$target" ]] && continue
         stow_sh::__link_rel "$target"
@@ -370,10 +371,17 @@ stow_sh::__prime_readlink_cache() {
     # each with NUL. BSD readlink has no -z and ends each with a newline, so a
     # newline in the content of a link gives too many records. The empty record
     # shows there that no link failed. BusyBox readlink takes one link only.
+    #
+    # BSD readlink adds no newline to a content that ends with one, and the number
+    # of records is then right although that newline is lost. The output of -n has
+    # each byte of the contents, so a comparison with it finds the loss.
     mapfile -d '' -t contents < <(printf '%s\0' "${links[@]}" | xargs -0 readlink -z -- 2> /dev/null)
     if [[ ${#contents[@]} -ne ${#links[@]} ]]; then
         mapfile -t contents < <(printf '%s\0' "${links[@]}" | xargs -0 readlink -- 2> /dev/null && printf '\n')
         [[ ${#contents[@]} -eq $((${#links[@]} + 1)) && -z "${contents[-1]}" ]] || return 0
+        IFS= read -r -d '' joined < <(printf '%s\0' "${links[@]}" | xargs -0 readlink -n -- 2> /dev/null) || true
+        local IFS=''
+        [[ "$joined" == "${contents[*]}" ]] || return 0
     fi
 
     local i
