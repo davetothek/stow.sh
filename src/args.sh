@@ -266,11 +266,8 @@ stow_sh::__in_git_work_tree() {
 # text computed from a symlinked path resolves to the wrong place.
 stow_sh::__resolve_source() {
     [[ -n "$_stow_sh_source" ]] && return 0
-    if [[ -z "$_stow_sh_dir" ]]; then
-        _stow_sh_source="$(pwd -P)"
-    else
-        _stow_sh_source="$(realpath "$_stow_sh_dir")"
-    fi
+    # A command substitution would drop a newline at the end of the path.
+    IFS= read -r -d '' _stow_sh_source < <(realpath -z -- "${_stow_sh_dir:-.}")
 }
 
 # Parse command-line arguments into module state.
@@ -513,7 +510,7 @@ stow_sh::parse_args() {
 
         local -a discovered=()
         local dir
-        while IFS= read -r dir; do
+        while IFS= read -r -d '' dir; do
             [[ "$dir" == .* ]] && continue
             # Under --dotfiles, a dot- directory is hidden content (→ .name),
             # not a package. Skip it so a repo of only dotfiles self-stows.
@@ -521,7 +518,7 @@ stow_sh::parse_args() {
                 continue
             fi
             discovered+=("$dir")
-        done < <(find "$_stow_sh_source" -mindepth 1 -maxdepth 1 -type d -printf "%f\n")
+        done < <(find "$_stow_sh_source" -mindepth 1 -maxdepth 1 -type d -printf '%f\0')
 
         # Self-stow/unstow fallback: treat the source dir itself as the package
         if [[ ${#discovered[@]} -eq 0 ]]; then
@@ -547,9 +544,11 @@ stow_sh::setup_paths() {
     stow_sh::__resolve_source
 
     if [[ -n "$_stow_sh_target" ]]; then
-        _stow_sh_target="$(realpath "$_stow_sh_target")"
+        IFS= read -r -d '' _stow_sh_target < <(realpath -z -- "$_stow_sh_target")
     else
-        _stow_sh_target="$(dirname "$_stow_sh_source")"
+        stow_sh::__parent_of "$_stow_sh_source"
+        # shellcheck disable=SC2154  # set by __parent_of (path.sh)
+        _stow_sh_target="$_stow_sh_parent"
     fi
 
     stow_sh::log debug 2 "Using source: $_stow_sh_source"
@@ -567,7 +566,9 @@ stow_sh::setup_paths() {
                 stow_sh::log error "Package '$pkg' not found in source directory '$_stow_sh_source' or is not a directory"
                 exit 1
             fi
-            canonical="$(readlink -f "$_stow_sh_source/$pkg")"
+            stow_sh::__canonical_path "$_stow_sh_source/$pkg"
+            # shellcheck disable=SC2154  # set by __canonical_path (path.sh)
+            canonical="$_stow_sh_canonical"
             # The last component as typed. "." and ".." name no package, so
             # the directory gives the name.
             name="${pkg%"${pkg##*[!/]}"}"

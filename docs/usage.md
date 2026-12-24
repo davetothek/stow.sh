@@ -47,13 +47,15 @@ Output:
 - `-i` and `-I` take one pattern each. Use the option again for each more
   pattern: `-i a -i b`.
 - A regex that is not correct is an error.
-- A file name that contains a newline is an error. stow.sh does not stow that
-  package.
 
 ## Packages
 
-A package is a directory at the top level of the source directory. You stow
-and unstow each package independently.
+A package is a directory in the source directory. You stow and unstow each
+package independently.
+
+Usually, a package is at the top level of the source directory. You can also
+name a directory at a deeper level: `stow.sh tools/vim`. If you give no package,
+stow.sh finds only the packages at the top level.
 
 If the source directory has no subdirectories, the source directory is the
 package.
@@ -74,8 +76,10 @@ An action flag (`-S`, `-D` or `-R`) applies to the packages that come after it.
   action is stow.
 - An action flag that has no package is an error if you also give other
   packages. An example is `stow.sh vim -D`.
-- In one run, stow.sh does the restow actions first, then the unstow actions,
-  then the stow actions.
+- In one run, stow.sh does the unstow actions first, then the restow actions,
+  then the stow actions. The sequence on the command line is not important.
+- If you name one package for `-D` and also for `-R` or `-S`, stow.sh unstows
+  that package after the restow actions.
 
 ## Unstow
 

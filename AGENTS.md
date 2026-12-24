@@ -54,7 +54,7 @@ stow.sh/
 │   ├── main.sh              # Orchestrator — pipeline: parse → scan → filter → fold → stow/unstow
 │   ├── args.sh              # CLI argument parsing, path setup, getter functions
 │   ├── log.sh               # Logging framework (color, verbosity level, stderr output, user reports)
-│   ├── path.sh              # Fork-free path and directory helpers
+│   ├── path.sh              # Path and directory helpers, fork-free except for readlink
 │   ├── filter.sh            # Path filtering engine (stowignore / git / regex / glob)
 │   ├── scan.sh              # Package directory scanner (find -type f)
 │   ├── fold.sh              # Directory folding + target resolution (annotation + barrier + exclusion aware)
@@ -82,15 +82,16 @@ stow.sh/
 │   └── pre-commit           # Git hook — runs `make lint` and `make test` before each commit
 ├── test/
 │   ├── args.bats            # Tests for args.sh (80 tests)
-│   ├── conditions.bats      # Tests for conditions, annotations, sanitization, plugins (56 tests)
-│   ├── dotfiles.bats        # Tests for dotfiles.sh: dot- ↔ . translation (12 tests)
-│   ├── filter.bats          # Tests for filter.sh (44 tests)
-│   ├── fold.bats            # Tests for fold.sh: folding, barriers, exclusions (38 tests)
-│   ├── integration.bats     # End-to-end tests via bin/stow.sh, incl. atomicity + dotfiles (199 tests)
+│   ├── conditions.bats      # Tests for conditions, annotations, sanitization, plugins (57 tests)
+│   ├── dotfiles.bats        # Tests for dotfiles.sh: dot- ↔ . translation (13 tests)
+│   ├── filter.bats          # Tests for filter.sh (45 tests)
+│   ├── fold.bats            # Tests for fold.sh: folding, barriers, exclusions (40 tests)
+│   ├── integration.bats     # End-to-end tests via bin/stow.sh, incl. atomicity + dotfiles (215 tests)
 │   ├── path.bats            # Tests for path.sh: path and directory helpers (19 tests)
 │   ├── scan.bats            # Tests for scan.sh (9 tests)
 │   ├── stow.bats            # Tests for stow.sh: stow/unstow operations (83 tests)
-│   ├── xdg.bats             # Tests for xdg.sh: XDG barrier computation (11 tests)
+│   ├── xdg.bats             # Tests for xdg.sh: XDG barrier computation (12 tests)
+│   ├── helpers.bash         # Helpers for the NUL-delimited output of src/ functions
 │   └── fixtures/
 │       └── paths.bats       # Fixture: realistic dotfile path list (unused)
 ├── scripts/
@@ -142,7 +143,7 @@ bin/stow.sh  →  sets STOW_ROOT  →  exec src/main.sh "$@"
                                           │
                   __apply_operations  (pre-flight pass, then apply pass)
                                           │
-                  begin_pass, then for restow, unstow, stow:
+                  begin_pass, then for each operation, in run order:
                   for each package: __apply_package()
                                           │
                   __candidates_into → resolve_candidates()
@@ -174,6 +175,10 @@ It resolves each package to its canonical path, and records the name as typed in
 - Packages are discovered only when the command line names none. The last action
   (default stow) then covers them. An action flag without a package, beside a
   named package, is an error.
+- The run order does not follow the command line: first the unstow of each
+  package that is named only under `-D`, then the restows, then the unstow of
+  each package that the run also restows or stows, then the stows. `-D a -R b`
+  therefore frees the paths of `a` for `b`, and `-R p -D p` leaves `p` unstowed.
 - `-i` and `-I` take one pattern each. A regex that bash cannot compile is an
   error.
 - A short option takes its value as the next word or attached (`-t/path`).
@@ -196,15 +201,17 @@ A pre-flight changes nothing on disk, so records in `src/stow.sh` hold what the
 pass did up to now. `stow_sh::begin_pass` clears them at the start of each pass:
 
 - `_stow_sh_claims` maps each claimed link path to its source, and
-  `_stow_sh_claim_keys` maps the link path to the claim key (the canonical path
-  below a foreign symlink).
+  `_stow_sh_claim_keys` maps the link path to the claim key: its real path, with
+  the symlinks of the user above it resolved (`__real_path`).
 - `_stow_sh_claimed_under` holds the ancestor directories of the claimed links,
-  each with its number of claims.
+  as real paths, each with its number of claims.
 - `_stow_sh_vacated` holds the paths that the pass would delete, and
   `_stow_sh_vacate_left` counts what stays in their directories. `-D a -S b`
-  can therefore replace a path of `a`. The order is restow, unstow, stow.
+  and `-D a -R b` can therefore replace a path of `a`, because the unstow of `a`
+  comes first (see Command Line for the run order).
 - `_stow_sh_unfolded_folds` maps each fold point that the pass took apart, or
-  tried to, to its outcome.
+  tried to, to its outcome. `_stow_sh_unfold_names` maps the real path of the fold
+  point to that key, because a symlink of the user can give it two link paths.
 
 The pre-flight reports these errors. `--force` and `--adopt` resolve only the
 file and symlink conflicts of the last two entries.
@@ -233,8 +240,8 @@ file and symlink conflicts of the last two entries.
 `__check_force` guards each `--force` deletion: it refuses a path that resolves
 outside the target, and a real directory. It runs in the pre-flight too.
 
-Stale fold points that cannot come apart, missing sources and file names with a
-newline are errors of the same pass.
+Stale fold points that cannot come apart and missing sources are errors of the
+same pass.
 
 An unstow removes only links of the package. A link path that holds none (a real
 file or directory, or a link of the user or of another package) stays, without
@@ -312,8 +319,15 @@ A directory is foldable only if:
 3. It is not a fold barrier or ancestor of a barrier
 
 Completeness is checked bottom-up: child directories are resolved before
-parents. The scan finds regular files only (`find -type f`), and fails on a file
-name with a newline, because paths travel one per line.
+parents. The scan finds regular files only (`find -type f`).
+
+A path can hold every byte except NUL, also a newline. Where a list of paths
+crosses a process boundary, each path ends with NUL (`scan_package`,
+`filter_candidates`, `fold_targets`, `resolve_candidates`,
+`compute_xdg_barriers`). Inside the shell a list is an array: the resolution
+cache maps each key to the name of a global array. A command substitution drops
+a newline at the end of a path, so `src/` reads the output of `readlink` and
+`realpath` with `read -d ''` (`__canonical_path`).
 
 ```
 Usage: stow_sh::fold_targets [--barrier=PATH ...] pkg_root -- cand1 cand2 ...
@@ -475,12 +489,22 @@ Two packages can link into one directory. No package may fold it then.
 
 **In one run**: `__load_dir_owners` (`resolve.sh`) maps each link directory that
 the stowed and restowed packages need to its package, or to `*` for several. A
-file whose conditions fail needs no directory. `__targets_into` passes each
-directory that another package needs to `fold_targets` as a barrier, so the order
-of the packages does not matter.
+file whose conditions fail needs no directory. The key is the real path of the
+directory, so `~/.config/d` and `~/cfg/d` are one directory if `~/.config` leads to
+`~/cfg`. `__targets_into` passes each directory that another package needs to
+`fold_targets` as a barrier, so the order of the packages does not matter.
 
 **From an earlier run**: a directory symlink into another package is a fold
 point of that package if it maps to its own link path (`__find_fold_package`).
+The package can lie at any depth of the source directory (`-S sub/a`): each
+directory between the source directory and the link target is a candidate, and the
+shortest one that maps wins. A directory below a package of the run is content of
+that package. A symlink of the user that maps exactly, such as
+`~/nvim → a/.config/nvim`, has the form of a link of the package `a/.config`, and
+counts as one: a split replaces it with a directory that serves the same files.
+With `~/.config → ~/cfg`, a fold point has two link paths, and the
+split uses the one that the package gives to it.
+
 `__check_ancestors` finds one above a link path, and `__clear_symlink` one at the
 link path of a directory. `__create_link` then calls `__split_fold` and starts
 again. The split:
@@ -509,10 +533,13 @@ These cases stay a conflict:
   run. The eviction rules then decide, in each order of the packages. If they keep
   the fold point (`--no-evict`, no git work tree), that is a conflict too, and an
   earlier unstow of the other package resolves it.
-- The fold point lies below a symlink of the user. The remedy is a restow of the
-  other package in the same run, which runs first and opens the directory.
+- The fold point lies in the source directory itself, seen through a symlink. It
+  is package content then.
 - The source is a file. `--force` replaces the fold point then, as it replaces a
   file link of another package.
+
+A fold point below a symlink of the user (`~/.config → /elsewhere`) splits under
+the same rules. The links there are relative to the real directory.
 
 ### Module Dependency Graph
 
@@ -520,7 +547,7 @@ These cases stay a conflict:
 main.sh
   ├── version.sh    (version constant — no deps)
   ├── log.sh        (logging and the verbosity level — no deps)
-  ├── path.sh       (fork-free path and directory helpers — no deps)
+  ├── path.sh       (path and directory helpers — no deps)
   ├── args.sh       (arg parsing and path setup — calls log.sh, path.sh)
   ├── conditions.sh (## annotations, condition evaluation, plugin loader — calls log.sh)
   │     └── loads: conditions.d/*.sh (built-ins), then $XDG_CONFIG_HOME/stow.sh/conditions/*.sh (user)
@@ -529,7 +556,7 @@ main.sh
   ├── fold.sh       (folding — calls log.sh, path.sh, args.sh)
   ├── xdg.sh        (XDG barriers — calls log.sh, reads XDG_* env vars)
   ├── dotfiles.sh   (--dotfiles name translation — calls args.sh)
-  ├── resolve.sh    (scan → filter → fold, shared directories — calls log.sh, path.sh, args.sh, filter.sh, scan.sh, fold.sh, conditions.sh, dotfiles.sh)
+  ├── resolve.sh    (scan → filter → fold, shared directories — calls log.sh, path.sh, args.sh, filter.sh, scan.sh, fold.sh, conditions.sh, dotfiles.sh, and stow.sh for __real_path)
   └── stow.sh       (stow/unstow ops — calls log.sh, args.sh, path.sh, conditions.sh, dotfiles.sh, fold.sh, resolve.sh)
 ```
 
@@ -548,20 +575,12 @@ a command substitution forks.
 
 ### Low
 
-1. **No file names with a newline**: a package that holds one is an error.
-2. **`-D a -R b` can conflict where `-D a -S b` does not**: the restows run
-   before the unstows, so `b` meets a fold point of `a` that is still there. If
-   the split would hide something in it, the run aborts with zero changes. Use
-   `-S b` beside `-D a`. An unstow that runs first is no solution: `-R p -D p`
-   would leave `p` stowed.
-3. **A package below the first level of the source directory** (`-S sub/a`) is
-   recognised only in a run that names it. A later `-S b` that meets a link of it
-   aborts with zero changes, as for a symlink of the user, and `--force` replaces
-   the link. Name both packages in one run.
-4. **Below a symlink of the user, the package order counts**: with a fold point
-   of `a` at `~/.config/d` and `~/.config → /elsewhere`, `-S a b` shares the
-   directory and `-S b a` aborts with zero changes. `-R a -S b` works in each
-   order.
+1. **A package below the first level that is itself a symlink out of the source
+   directory** (`sub/a → /elsewhere/a`) is recognised only in a run that names it.
+   A later `-S b` takes its fold point for a symlink of the user to a foreign
+   directory, and can link through it, into the package. Name both packages in one
+   run. A search for such symlinks is no solution: a symlink that is package
+   content looks the same, and its directory can be one that the user links to.
 
 ## Development Guidelines
 
@@ -614,17 +633,17 @@ chore: bump version to 0.9.0
 - **Framework**: [bats-core](https://github.com/bats-core/bats-core)
 - **Run tests**: `make test` or `bats --verbose-run test/`
 - **Test location**: `test/*.bats`, fixtures in `test/fixtures/`
-- **Current coverage** (551 tests, all passing):
+- **Current coverage** (573 tests, all passing):
   - `args.bats` — CLI argument parsing, short-flag expansion, path setup, getters, action flags, `-S`/`-D`/`-R` auto-discovery, option values, `--dry-run` alias, mutual exclusion checks, target overlap, evict flags (80)
-  - `conditions.bats` — annotation parsing, path sanitization, condition evaluation, os and os-like names, plugins, directory propagation (56)
-  - `dotfiles.bats` — `dot-` name translation in both directions (12)
-  - `filter.bats` — git-aware (incl. names git quotes), regex, glob filtering, stowignore matching (44)
-  - `fold.bats` — directory folding with annotation taint, XDG barriers, filesystem completeness, exclusion awareness, empty candidate list (38)
-  - `integration.bats` — end-to-end via `bin/stow.sh`: stow, unstow, restow, folding, XDG barriers, annotations, force, adopt, dry-run, ignore patterns, error cases, idempotency, self-stow, symlinked cwd, directory condition propagation, auto-unfold, stale fold points, `.stowignore`, report output, `-S`/`-D`/`-R` auto-discovery, ancestor fold point detection, packages with no surviving candidate, the tracked-file evict guard, --no-evict, fully ignored fold sweep, mutual exclusion checks, claims and cross-package conflicts, symlinked packages, source-directory and split conflicts, permission refusals, unstow of paths the package does not hold (199)
+  - `conditions.bats` — annotation parsing, path sanitization, condition evaluation, os and os-like names, plugins, directory propagation (57)
+  - `dotfiles.bats` — `dot-` name translation in both directions (13)
+  - `filter.bats` — git-aware (incl. names git quotes), regex, glob filtering, stowignore matching (45)
+  - `fold.bats` — directory folding with annotation taint, XDG barriers, filesystem completeness, exclusion awareness, empty candidate list (40)
+  - `integration.bats` — end-to-end via `bin/stow.sh`: stow, unstow, restow, folding, XDG barriers, annotations, force, adopt, dry-run, ignore patterns, error cases, idempotency, self-stow, symlinked cwd, directory condition propagation, auto-unfold, stale fold points, `.stowignore`, report output, `-S`/`-D`/`-R` auto-discovery, ancestor fold point detection, packages with no surviving candidate, the tracked-file evict guard, --no-evict, fully ignored fold sweep, mutual exclusion checks, claims and cross-package conflicts, symlinked packages, source-directory and split conflicts, permission refusals, unstow of paths the package does not hold (215)
   - `path.bats` — parent, relative path, containment, ancestor sets, directory listing and emptiness (19)
-  - `scan.bats` — recursive scanning, dotfiles, annotated filenames, spaces, newline rejection (9)
+  - `scan.bats` — recursive scanning, dotfiles, annotated filenames, spaces, newlines (9)
   - `stow.bats` — stow/unstow operations: symlinks, annotations, conflicts, force, adopt, dry-run, auto-unfold, ancestor fold point detection, stale fold points and eviction, the sweep for fully filtered folds, the tracked-file evict guard, --no-evict, non-git packages, failed commands (83)
-  - `xdg.bats` — XDG barrier computation from environment variables (11)
+  - `xdg.bats` — XDG barrier computation from environment variables (12)
 
 ### When Making Changes
 

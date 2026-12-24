@@ -12,7 +12,8 @@
 #   3. Regex: user-supplied -i patterns matched against relative paths
 #   4. Glob: user-supplied -I patterns matched against relative paths
 #
-# Reads paths from stdin (one per line) and writes survivors to stdout.
+# Reads NUL-terminated paths from stdin and writes the survivors to stdout in
+# the same form.
 #
 # Depends on: log.sh, args.sh (state variables _stow_sh_ignore,
 #             _stow_sh_ignore_glob, _stow_sh_git_mode)
@@ -241,18 +242,16 @@ _stow_sh_filter_layers=(
 # Git filtering is done in a single batched call rather than per-file
 # to avoid O(n) subprocess forks.
 #
-# Usage: printf '%s\n' "${paths[@]}" | stow_sh::filter_candidates [pkg_dir]
+# Usage: printf '%s\0' "${paths[@]}" | stow_sh::filter_candidates [pkg_dir]
 #   pkg_dir — directory the paths are relative to (default: cwd)
-# Output: surviving paths, one per line
+# Output: surviving paths, each terminated by NUL
 stow_sh::filter_candidates() {
     local pkg_dir="${1:-.}"
 
     # Read all paths into an array first (needed for batched git check)
     local -a all_paths=()
     local path
-    while IFS= read -r path; do
-        all_paths+=("$path")
-    done
+    mapfile -d '' -t all_paths
 
     # Build git-ignored set in one batched call
     local -A git_ignored=()
@@ -276,7 +275,7 @@ stow_sh::filter_candidates() {
 
         if [[ $keep == true ]]; then
             stow_sh::log debug 3 "  → kept"
-            printf '%s\n' "$path"
+            printf '%s\0' "$path"
         fi
     done
 }

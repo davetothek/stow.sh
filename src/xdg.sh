@@ -38,12 +38,14 @@ readonly _STOW_SH_XDG_VARS=(
 # barriers. A user's ~/.config → /elsewhere has only the path as written.
 #
 # Usage: stow_sh::compute_xdg_barriers /absolute/target
-# Output: one relative barrier path per line (e.g. ".config", ".local/share")
+# Output: relative barrier paths (e.g. ".config", ".local/share"), each
+#         terminated by NUL
 stow_sh::compute_xdg_barriers() {
     local target="$1"
 
     # Normalize target to absolute path with trailing slash for prefix matching
-    target="$(realpath -m "$target")"
+    # A command substitution would drop a newline at the end of a path.
+    IFS= read -r -d '' target < <(realpath -z -m -- "$target")
     local target_prefix="${target%/}/"
 
     local var xdg_path canonical dir rel
@@ -51,8 +53,8 @@ stow_sh::compute_xdg_barriers() {
         [[ -n "${!var:-}" ]] || continue
 
         # -s keeps the symlinks: the path as written, absolute and without "..".
-        xdg_path="$(realpath -ms "${!var}")"
-        canonical="$(realpath -m "${!var}")"
+        IFS= read -r -d '' xdg_path < <(realpath -z -ms -- "${!var}")
+        IFS= read -r -d '' canonical < <(realpath -z -m -- "${!var}")
         local -A barriers=()
         [[ "$canonical" != "$target_prefix"?* ]] || barriers["${canonical#"$target_prefix"}"]=1
 
@@ -66,7 +68,7 @@ stow_sh::compute_xdg_barriers() {
 
         for rel in "${!barriers[@]}"; do
             stow_sh::log debug 2 "XDG barrier: $var=$xdg_path → relative '$rel'"
-            printf '%s\n' "$rel"
+            printf '%s\0' "$rel"
         done
         [[ ${#barriers[@]} -gt 0 ]] || stow_sh::log debug 3 "XDG skip: $var=$xdg_path is not under target $target"
     done

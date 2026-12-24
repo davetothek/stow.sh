@@ -91,6 +91,11 @@ stow_sh::__apply_package() {
 # lists of args.sh. main() calls it twice: once for the conflict pre-flight,
 # once to apply.
 #
+# The unstow of a package that the run does not link again comes first, so its
+# links stand in the way of no other package. A package that the run also stows
+# or restows is unstowed after the restows: the unstow of "-R p -D p" removes
+# what the restow made.
+#
 # Honors dry-run and pre-flight modes via the predicates in __create_link /
 # __remove_link, so it never mutates the filesystem while either is set.
 #
@@ -99,13 +104,19 @@ stow_sh::__apply_package() {
 stow_sh::__apply_operations() {
     local target_dir="$1"
     local had_error=false
-    local op i key
+    local phase op i key linked
 
     stow_sh::begin_pass
-    for op in restow unstow stow; do
+    for phase in unstow:false restow unstow:true stow; do
+        op="${phase%%:*}"
         stow_sh::__op_array "$op"
         local -n pkg_dirs="$REPLY"
         for i in "${!pkg_dirs[@]}"; do
+            if [[ "$op" == unstow ]]; then
+                linked=false
+                stow_sh::__is_linked_by_run "${pkg_dirs[i]}" && linked=true
+                [[ "$linked" == "${phase#*:}" ]] || continue
+            fi
             key="$op:$i"
             stow_sh::__apply_package "$op" "${pkg_dirs[i]}" "$target_dir" "${_stow_sh_package_names[$key]}" || had_error=true
         done
@@ -129,12 +140,14 @@ main() {
     # Compute XDG fold barriers relative to the target directory.
     if stow_sh::is_xdg_mode; then
         local -a xdg_barriers
-        mapfile -t xdg_barriers < <(stow_sh::compute_xdg_barriers "$target_dir")
+        mapfile -d '' -t xdg_barriers < <(stow_sh::compute_xdg_barriers "$target_dir")
         local b
         for b in "${xdg_barriers[@]}"; do
             # Barriers are target-relative (e.g. ".config"); map them onto the
             # package directory that holds them ("dot-config") under --dotfiles.
-            [[ -n "$b" ]] && _stow_sh_barrier_flags+=("--barrier=$(stow_sh::dotfiles_untranslate "$b")")
+            stow_sh::__dotfiles_untranslate_var "$b"
+            # shellcheck disable=SC2154  # set by __dotfiles_untranslate_var (dotfiles.sh)
+            _stow_sh_barrier_flags+=("--barrier=$_stow_sh_duntrans")
         done
         if [[ ${#_stow_sh_barrier_flags[@]} -gt 0 ]]; then
             stow_sh::log debug 1 "XDG fold barriers: ${xdg_barriers[*]}"

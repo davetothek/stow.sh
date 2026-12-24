@@ -78,3 +78,11 @@ setup() {
     pkg="$(stow_sh::dotfiles_untranslate "$link")"
     [ "$pkg" = "dot-config/nvim/dot-init" ]
 }
+
+@test "translate: a newline in a name survives in both directions" {
+    _stow_sh_dotfiles=true
+    stow_sh::__dotfiles_translate_var $'dot-a\nb/dot-c\n'
+    [ "$_stow_sh_dtrans" = $'.a\nb/.c\n' ]
+    stow_sh::__dotfiles_untranslate_var $'.a\nb/.c\n'
+    [ "$_stow_sh_duntrans" = $'dot-a\nb/dot-c\n' ]
+}

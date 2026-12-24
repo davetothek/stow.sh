@@ -100,7 +100,7 @@ src/
   main.sh            Orchestrator — scan → filter → fold → stow/unstow
   args.sh            CLI argument parsing, path setup, getters
   log.sh             Logging (color, debug levels, stderr, user reports)
-  path.sh            Fork-free path and directory helpers
+  path.sh            Path and directory helpers
   filter.sh          Path filtering (stowignore / git / regex / glob)
   scan.sh            Package directory scanner (find -type f)
   fold.sh            Directory folding + target resolution
@@ -136,7 +136,7 @@ bin/stow.sh  →  sets STOW_ROOT  →  exec src/main.sh "$@"
                     parse_args → setup_paths → compute_xdg_barriers
                                           │
                   two passes (pre-flight, then apply), each over
-                  restow, unstow, stow — for each package:
+                  unstow, restow, stow — for each package:
                                 load_stowignore
                                 scan_package      (find -type f)
                                 filter_candidates (stowignore + git + regex + glob)

@@ -14,7 +14,7 @@
 # Scan a package directory and output all file paths.
 #
 # Usage: stow_sh::scan_package /absolute/path/to/package
-# Output: one absolute file path per line
+# Output: absolute file paths, each terminated by NUL
 stow_sh::scan_package() {
     local pkg_dir="$1"
 
@@ -25,16 +25,7 @@ stow_sh::scan_package() {
         return 1
     fi
 
-    # Paths travel one per line through scan, filter and fold, so a name that
-    # holds a newline has no representation there.
-    local bad_path
-    if IFS= read -r -d '' bad_path \
-        < <(find "$pkg_dir" -mindepth 1 -type f -path $'*\n*' -print0 -quit); then
-        stow_sh::log error "File names with a newline are not supported: ${bad_path@Q}"
-        return 1
-    fi
-
     # Only regular files — directories are excluded; the fold phase
     # reconstructs directory structure from file paths.
-    find "$pkg_dir" -mindepth 1 -type f -print
+    find "$pkg_dir" -mindepth 1 -type f -print0
 }
