@@ -18,6 +18,7 @@ stow.sh is [GNU Stow](https://www.gnu.org/software/stow/) in Bash, with more fun
 <!--toc:start-->
 - [What it does](#what-it-does)
 - [Install](#install)
+  - [Shell completion](#shell-completion)
 - [Quick start](#quick-start)
 - [Features](#features)
 - [Documentation](#documentation)
@@ -58,6 +59,29 @@ directory has no subdirectories, the source directory is the package.
   `SHA256SUMS` file of the release.
 - **From source:** `make install` installs to `~/.local`. As root, it installs
   to `/usr/local`. `make uninstall` removes the installation.
+
+### Shell completion
+
+stow.sh completes its options, directories and package names in bash, zsh and
+fish. `make install` installs the completion scripts.
+
+- **bash:** the bash-completion package loads the script. Without that package,
+  add `source <(stow.sh --completion bash)` to `~/.bashrc`.
+- **zsh:** for an install in `~/.local`, add this line to `~/.zshrc` before
+  `compinit`: `fpath+=(~/.local/share/zsh/site-functions)`
+- **fish:** fish loads the script without a change to your configuration.
+
+With the single file or with mise, stow.sh prints the script for your shell:
+
+```bash
+source <(stow.sh --completion bash)                   # bash: add it to ~/.bashrc
+stow.sh --completion zsh > "${fpath[1]}/_stow.sh"     # zsh
+stow.sh --completion fish > ~/.config/fish/completions/stow.sh.fish
+```
+
+`make install` writes files to `dist/` before it installs them. With `sudo`, that
+directory can then belong to root. To prevent this, build the files first:
+`make completions && sudo make install`.
 
 ## Quick start
 

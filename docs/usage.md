@@ -40,6 +40,7 @@ Output:
   -n, --no, --dry-run         Preview without changing anything
   --color=WHEN                auto | always | never
   -h, --help / --version
+  --completion SHELL          Print a completion script: bash, zsh or fish
 ```
 
 ## Option rules
@@ -52,6 +53,34 @@ Output:
 - `--defer` and `--override` also take one regex each. You can write the regex as
   the next word or after `=`: `--defer=REGEX`.
 - A regex that is not correct is an error.
+
+## Shell completion
+
+`stow.sh --completion SHELL` prints a completion script for bash, zsh or fish. The
+[README](../README.md#shell-completion) tells you how to install it.
+
+The script completes these words:
+
+- the options
+- directories, after `-d` and `-t`
+- the words that `--color` and `--completion` accept
+- package names, for all other words
+
+These rules apply to the package names:
+
+- stow.sh reads them from the source directory. That is the directory of `-d`, or
+  the current directory.
+- Write `-d` before the package name. The script does not read the words after the
+  cursor.
+- If the word has a `/`, the script completes the directories one level down:
+  `tools/vim`.
+- The script completes a hidden directory only if you type the `.` first.
+- The script does not evaluate the value of `-d`. If the value has a variable or a
+  command, the script finds no package. A `~` at the start is correct.
+- In bash, the script also finds no package if the value of `-d` has quotes or
+  backslashes.
+
+The script completes nothing after an option that takes a pattern.
 
 ## Packages
 

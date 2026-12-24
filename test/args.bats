@@ -692,3 +692,125 @@ ops() {
     [ "$status" -eq 1 ]
     [[ "$output" == *"Target directory"* ]]
 }
+
+# --- __scan_source_dir ---
+
+@test "__scan_source_dir: finds the directory that parse_args finds" {
+    local -a lines=(
+        "-d X p" "-dX p" "-vdX p" "-vd X p" "-vnd X" "--dir X p" "--dir=X p"
+        "-d A --dir=B p" "--dir A -dB p" "p -d X" "-S a -d X -D b"
+        "-i -d p" "-i -d -d X p" "-I -dA p" "-id -t dY -d X p" "-vi -d p" "-t -d p"
+        "--ignore -dA p" "--ignore-glob -d p" "--target -dA -d X p" "--defer -d p"
+        "--override --dir=A p" "--ignore=-d p" "--dir -dX p" "-d --dir=X p" "-d -- p"
+        "-- -d X" "-d A -- -d B" "-v-d A" "p -- --dir=X" "--dotfiles p" "p"
+    )
+    local line parsed
+    for line in "${lines[@]}"; do
+        # shellcheck disable=SC2086
+        parsed="$(parse_no_git $line && printf '%s' "$_stow_sh_dir")"
+        # shellcheck disable=SC2086
+        stow_sh::__scan_source_dir $line
+        echo "line: $line, parsed: $parsed, scanned: $_stow_sh_scanned_dir"
+        [ "$_stow_sh_scanned_dir" = "$parsed" ]
+    done
+}
+
+@test "__scan_source_dir: keeps the directory as typed and changes no option" {
+    stow_sh::__scan_source_dir -vf -d '~/a b$(x)' --dotfiles
+    [ "$_stow_sh_scanned_dir" = '~/a b$(x)' ]
+    [ "$_stow_sh_scanned_dotfiles" = true ]
+    [ -z "$_stow_sh_dir" ]
+    ! stow_sh::is_dotfiles
+    ! stow_sh::is_force
+
+    stow_sh::__scan_source_dir
+    [ -z "$_stow_sh_scanned_dir" ]
+    [ "$_stow_sh_scanned_dotfiles" = false ]
+}
+
+@test "__scan_source_dir: accepts a line that ends before the value" {
+    local line
+    for line in "-d" "-vd" "--dir" "-t" "--defer" "-" "--dir="; do
+        stow_sh::__scan_source_dir -d A "$line"
+        [ "$line" = "--dir=" ] || [ "$_stow_sh_scanned_dir" = A ]
+    done
+    [ -z "$_stow_sh_scanned_dir" ]
+}
+
+@test "__scan_source_dir: finds --dotfiles only where it is an option" {
+    stow_sh::__scan_source_dir -i --dotfiles p
+    [ "$_stow_sh_scanned_dotfiles" = false ]
+    stow_sh::__scan_source_dir -- --dotfiles
+    [ "$_stow_sh_scanned_dotfiles" = false ]
+}
+
+# --- The usage text, the parser and the documentation hold the same options ---
+
+# Print the option labels of the parser, one on each line, such as "--dir=*".
+parser_labels() {
+    declare -f stow_sh::parse_args | grep -E '^ *-[^ ]+( \| -[^ ]+)*\)$' \
+        | tr -d ' )' | tr '|' '\n' | grep -v -x -e '--' -e '-\*' | sort -u
+}
+
+# Print the spellings of the usage text, one on each line, such as "--dir=".
+usage_spellings() {
+    source "$BATS_TEST_DIRNAME/../src/generate.sh"
+    stow_sh::__usage_options
+    printf '%s\n' "${_stow_sh_option_spellings[@]}" | tr ' ' '\n' | sort -u
+}
+
+@test "usage: the options are those of the parser" {
+    local parser usage
+    parser="$(parser_labels | sed 's/=\*$//' | sort -u)"
+    usage="$(usage_spellings | sed 's/=$//' | sort -u)"
+    diff <(echo "$parser") <(echo "$usage")
+    [ "$(wc -l <<< "$usage")" -gt 30 ]
+}
+
+@test "usage: the options that take a value are those of the parser" {
+    local i spelling shorts="" labels
+    local -a longs=()
+    labels="$(parser_labels)"
+    source "$BATS_TEST_DIRNAME/../src/generate.sh"
+    stow_sh::__usage_options
+    for i in "${!_stow_sh_option_spellings[@]}"; do
+        for spelling in ${_stow_sh_option_spellings[i]}; do
+            if [[ -z "${_stow_sh_option_values[i]}" ]]; then
+                # shellcheck disable=SC2076
+                [[ "$spelling" != *= ]]
+            elif [[ "$spelling" == *= ]]; then
+                grep -q -x -F -e "$spelling*" <<< "$labels"
+            elif [[ "$spelling" == --* ]]; then
+                longs+=("$spelling")
+                grep -q -x -F -e "$spelling=*" <<< "$labels"
+            else
+                shorts+="${spelling#-}"
+            fi
+        done
+    done
+    [ "$shorts" = "$_STOW_SH_VALUE_SHORTS" ]
+    [ "${longs[*]}" = "${_STOW_SH_VALUE_LONGS[*]}" ]
+}
+
+@test "usage: the value words are the words that the parser accepts" {
+    local word
+    for word in ${_STOW_SH_VALUE_WORDS[WHEN]}; do
+        parse_no_git "--color=$word" -S pkg
+        [ "$(stow_sh::get_color_mode)" = "$word" ]
+    done
+    for word in sometimes "auto always" ""; do
+        run parse_no_git "--color=$word" -S pkg
+        [ "$status" -eq 1 ]
+        [ "$output" = "[ERR] Invalid color mode: '$word' (expected auto, always or never)" ]
+    done
+}
+
+@test "usage: docs/usage.md holds each long option" {
+    local block spelling
+    block="$(awk '/^```/ { n++; next } n == 1' "$BATS_TEST_DIRNAME/../docs/usage.md")"
+    [ -n "$block" ]
+    while IFS= read -r spelling; do
+        echo "option: $spelling"
+        grep -q -E -e "(^|[ /])${spelling}([ ,=]|\$)" <<< "$block"
+    done < <(usage_spellings | grep '^--' | sed 's/=$//')
+}

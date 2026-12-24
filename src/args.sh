@@ -15,7 +15,8 @@
 # source directory. If none are found, falls back to self-stow mode (treating
 # the source directory itself as the package).
 #
-# Depends on: log.sh (which also owns the verbosity level), path.sh
+# Depends on: log.sh (which also owns the verbosity level), path.sh,
+#             generate.sh (--completion)
 
 # --- Module state ---
 
@@ -62,6 +63,16 @@ declare -ga _stow_sh_discovered=()
 # The short options that take a value, as the next word or attached.
 readonly _STOW_SH_VALUE_SHORTS="dtiI"
 
+# The long options that take a value, as the next word or after "=".
+readonly _STOW_SH_VALUE_LONGS=(--dir --target --ignore --ignore-glob --defer --override --completion)
+
+# The words that the value of an option can be, by the name that the usage text
+# gives to the value.
+declare -grA _STOW_SH_VALUE_WORDS=(
+    [WHEN]="auto always never"
+    [SHELL]="bash zsh fish"
+)
+
 # Names for the reports: "operation:index" of a package in its list → name.
 # setup_paths fills it, because the lists hold canonical paths after it. The
 # path of a package that is a symlink does not end with the package name.
@@ -98,6 +109,20 @@ stow_sh::is_dotfiles() { [[ "${_stow_sh_dotfiles:-false}" == true ]]; }
 stow_sh::is_preflight() { [[ "${_stow_sh_preflight:-false}" == true ]]; }
 
 # Print the help text.
+#
+# __read_usage (generate.sh) reads this text for the shell completion.
+# The text therefore keeps this format:
+#   - A section heading has no indent and ends with ":".
+#   - An option entry is a line with an indent of 2 to 6 spaces whose first
+#     character is "-". The spellings of the option come first, with ", " between
+#     them. The description starts after two or more spaces, or on the next line.
+#     Its other lines have an indent of more than 6 spaces.
+#   - A spelling is -x, --long, "--long NAME" or "--long=NAME". NAME is the kind of
+#     the value, in capital letters. In the form with a space the value is the next
+#     word, and the parser takes it after "=" too.
+#   - The kind PACKAGE is no value: packages follow an action, but do not belong to
+#     it. DIR is a directory. _STOW_SH_VALUE_WORDS holds the words of a kind that
+#     has a fixed set.
 #
 # Usage: stow_sh::usage_text
 stow_sh::usage_text() {
@@ -197,6 +222,7 @@ Output:
 Info:
   -h, --help                Show this help
       --version             Show version
+      --completion SHELL    Print a completion script: bash, zsh or fish
 
 Examples:
   stow.sh                   Stow all packages from . into ..
@@ -256,6 +282,23 @@ stow_sh::__require_value() {
         stow_sh::log error "Option $1 requires a value"
         exit 1
     fi
+}
+
+# Exit with an error unless a value is one of the words of its kind.
+#
+# Usage: stow_sh::__require_word kind label value
+#   kind — key of _STOW_SH_VALUE_WORDS
+#   label — what the value is, for the message
+stow_sh::__require_word() {
+    local -a words
+    local word list
+    read -r -a words <<< "${_STOW_SH_VALUE_WORDS[$1]}"
+    for word in "${words[@]}"; do
+        [[ "$word" != "$3" ]] || return 0
+    done
+    printf -v list '%s, ' "${words[@]:0:${#words[@]}-1}"
+    stow_sh::log error "Invalid $2: '$3' (expected ${list%, } or ${words[-1]})"
+    exit 1
 }
 
 # Test a regex against the empty string.
@@ -337,6 +380,52 @@ stow_sh::__discover_packages() {
         fi
         _stow_sh_discovered+=("$name")
     done < <(find "$1" -mindepth 1 -maxdepth 1 -type d -printf '%f\0')
+}
+
+# Find the source directory of a command line that is not parsed yet. The scan
+# reads the options as parse_args does, but it reports no error and changes no
+# option.
+#
+# Usage: stow_sh::__scan_source_dir [arg ...]
+# Sets: _stow_sh_scanned_dir — the value of the last -d/--dir as typed, empty
+#                              without one
+#       _stow_sh_scanned_dotfiles — true if --dotfiles is given
+stow_sh::__scan_source_dir() {
+    local word letters
+    _stow_sh_scanned_dir=""
+    _stow_sh_scanned_dotfiles=false
+    while [[ $# -gt 0 ]]; do
+        word="$1"
+        shift
+        case "$word" in
+            --) return 0 ;;
+            --dir=*) _stow_sh_scanned_dir="${word#*=}" ;;
+            --dotfiles) _stow_sh_scanned_dotfiles=true ;;
+            --*)
+                [[ " ${_STOW_SH_VALUE_LONGS[*]} " == *" $word "* && $# -gt 0 ]] || continue
+                [[ "$word" != --dir ]] || _stow_sh_scanned_dir="$1"
+                shift
+                ;;
+            -?*)
+                letters="${word#-}"
+                while [[ -n "$letters" ]]; do
+                    # parse_args expands "-v-" to "-v" and "--".
+                    [[ "$letters" != -* ]] || return 0
+                    if [[ "$_STOW_SH_VALUE_SHORTS" == *"${letters:0:1}"* ]]; then
+                        # The value is the rest of the word, or the next word.
+                        if [[ ${#letters} -eq 1 ]]; then
+                            [[ $# -gt 0 ]] || return 0
+                            letters+="$1"
+                            shift
+                        fi
+                        [[ "$letters" != d* ]] || _stow_sh_scanned_dir="${letters:1}"
+                        break
+                    fi
+                    letters="${letters:1}"
+                done
+                ;;
+        esac
+    done
 }
 
 # Parse command-line arguments into module state.
@@ -421,13 +510,8 @@ stow_sh::parse_args() {
                 shift
                 ;;
             --color=*)
-                case "${1#*=}" in
-                    auto | always | never) _stow_sh_color_mode="${1#*=}" ;;
-                    *)
-                        stow_sh::log error "Invalid color mode: '${1#*=}' (expected auto, always or never)"
-                        exit 1
-                        ;;
-                esac
+                stow_sh::__require_word WHEN "color mode" "${1#*=}"
+                _stow_sh_color_mode="${1#*=}"
                 stow_sh::log debug 2 "Set color_mode=$_stow_sh_color_mode"
                 shift
                 ;;
@@ -532,6 +616,18 @@ stow_sh::parse_args() {
                 ;;
             --version)
                 echo "stow.sh version $STOW_SH_VERSION"
+                exit 0
+                ;;
+            --completion)
+                stow_sh::__require_value "$1" "${2:-}"
+                stow_sh::__require_word SHELL shell "$2"
+                stow_sh::print_completion "$2"
+                exit 0
+                ;;
+            --completion=*)
+                stow_sh::__require_value --completion "${1#*=}"
+                stow_sh::__require_word SHELL shell "${1#*=}"
+                stow_sh::print_completion "${1#*=}"
                 exit 0
                 ;;
             --)

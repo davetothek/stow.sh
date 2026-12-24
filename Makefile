@@ -17,6 +17,12 @@ datadir ?= $(PREFIX)/share/$(PROJECT)
 BINDIR  := $(DESTDIR)$(bindir)
 DATADIR := $(DESTDIR)$(datadir)
 
+# The shells look for completion scripts in these directories.
+datarootdir ?= $(PREFIX)/share
+bashcompdir ?= $(datarootdir)/bash-completion/completions
+zshcompdir  ?= $(datarootdir)/zsh/site-functions
+fishcompdir ?= $(datarootdir)/fish/vendor_completions.d
+
 INSTALL ?= install
 RM      ?= rm -f
 RMDIR   ?= rm -rf
@@ -31,21 +37,29 @@ HOOK_SOURCES  := $(wildcard hooks/*)
 DIST          := dist
 BUNDLE        := $(DIST)/stow.sh
 
+# Files that stow.sh prints itself. An install puts them in place.
+BASH_COMPLETION := $(DIST)/completions/stow.sh
+ZSH_COMPLETION  := $(DIST)/completions/_stow.sh
+FISH_COMPLETION := $(DIST)/completions/stow.sh.fish
+
+# A failing command leaves no half-written target file.
+.DELETE_ON_ERROR:
+
 # $(call require,tool,hint) — abort with a clear message when a tool is missing.
 require = @command -v $(1) >/dev/null 2>&1 || { echo >&2 "ERROR: $(1) not found. $(2)"; exit 1; }
 
-.PHONY: help all install uninstall hooks lint fmt test bundle toc clean release vars print-vars
+.PHONY: help all install uninstall hooks lint fmt test bundle completions toc clean release vars print-vars
 
 help: ## Show this help
 	@echo "Usage: make <target> [PREFIX=... DESTDIR=...]"
 	@echo
-	@awk 'BEGIN {FS = ":.*## "} /^[a-z-]+:.*## / {printf "  \033[36m%-10s\033[0m %s\n", $$1, $$2}' $(MAKEFILE_LIST)
+	@awk 'BEGIN {FS = ":.*## "} /^[a-z-]+:.*## / {printf "  \033[36m%-11s\033[0m %s\n", $$1, $$2}' $(MAKEFILE_LIST)
 
 all: help
 
 # ── Install ─────────────────────────────────────────────────────────────────
 
-install: ## Install (~/.local, or /usr/local as root)
+install: completions ## Install (~/.local, or /usr/local as root)
 	@echo "Installing $(PROJECT) → bin: $(BINDIR)  data: $(DATADIR)"
 	$(INSTALL) -d "$(BINDIR)" "$(DATADIR)/src" "$(DATADIR)/conditions.d"
 	$(INSTALL) -m 755 src/main.sh "$(DATADIR)/src/"
@@ -54,13 +68,21 @@ install: ## Install (~/.local, or /usr/local as root)
 	@printf '#!/usr/bin/env bash\nexport STOW_ROOT="%s"\nexec "$$STOW_ROOT/src/main.sh" "$$@"\n' \
 		"$(datadir)" > "$(BINDIR)/$(PROJECT)"
 	chmod 755 "$(BINDIR)/$(PROJECT)"
+	$(INSTALL) -d "$(DESTDIR)$(bashcompdir)" "$(DESTDIR)$(zshcompdir)" "$(DESTDIR)$(fishcompdir)"
+	$(INSTALL) -m 644 "$(BASH_COMPLETION)" "$(DESTDIR)$(bashcompdir)/"
+	$(INSTALL) -m 644 "$(ZSH_COMPLETION)" "$(DESTDIR)$(zshcompdir)/"
+	$(INSTALL) -m 644 "$(FISH_COMPLETION)" "$(DESTDIR)$(fishcompdir)/"
 
 uninstall: ## Remove an installed copy
 	$(RM) "$(BINDIR)/$(PROJECT)"
 	$(RMDIR) "$(DATADIR)"
+	$(RM) "$(DESTDIR)$(bashcompdir)/$(notdir $(BASH_COMPLETION))"
+	$(RM) "$(DESTDIR)$(zshcompdir)/$(notdir $(ZSH_COMPLETION))"
+	$(RM) "$(DESTDIR)$(fishcompdir)/$(notdir $(FISH_COMPLETION))"
 
 vars: ## Print the resolved install paths
-	@printf '%-8s = %s\n' PREFIX "$(PREFIX)" bindir "$(bindir)" datadir "$(datadir)" \
+	@printf '%-11s = %s\n' PREFIX "$(PREFIX)" bindir "$(bindir)" datadir "$(datadir)" \
+		bashcompdir "$(bashcompdir)" zshcompdir "$(zshcompdir)" fishcompdir "$(fishcompdir)" \
 		DESTDIR "$(DESTDIR)" BINDIR "$(BINDIR)" DATADIR "$(DATADIR)"
 
 print-vars: vars
@@ -76,6 +98,7 @@ lint: ## shellcheck + shfmt diff (both required)
 	$(call require,shfmt,Install shfmt.)
 	shellcheck $(SHELL_SOURCES) $(HOOK_SOURCES)
 	shfmt -d $(SHELL_SOURCES)
+	bin/stow.sh --completion bash | shellcheck -s bash -
 
 fmt: ## Format shell sources in place with shfmt
 	$(call require,shfmt,Install shfmt.)
@@ -89,6 +112,15 @@ test: ## Run the bats test suite
 
 bundle: ## Build the single-file executable into dist/
 	@scripts/bundle.sh "$(BUNDLE)"
+
+completions: $(BASH_COMPLETION) $(ZSH_COMPLETION) $(FISH_COMPLETION) ## Build the shell completion scripts into dist/
+
+$(BASH_COMPLETION): completion_shell := bash
+$(ZSH_COMPLETION): completion_shell := zsh
+$(FISH_COMPLETION): completion_shell := fish
+$(BASH_COMPLETION) $(ZSH_COMPLETION) $(FISH_COMPLETION): bin/stow.sh $(wildcard src/*.sh)
+	@mkdir -p "$(@D)"
+	bin/stow.sh --completion $(completion_shell) > "$@"
 
 toc: ## Regenerate the README table of contents
 	@scripts/update_toc.sh README.md
