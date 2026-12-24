@@ -54,7 +54,7 @@ file, as GNU Stow does. These are the differences:
   of the value of `--target`.
 - A relative `--target` starts at the source directory.
 - `--no-stowrc` tells stow.sh not to read the file.
-- stow.sh never stows a `.stowrc` file at the top level of a package. To install the
-  `~/.stowrc` file of GNU Stow, use the name `dot-stowrc` and `--dotfiles`.
+- A `.stowrc` file in a package is package content. You can thus install the
+  `~/.stowrc` file of GNU Stow.
 
 If you need a feature that stow.sh does not have, use GNU Stow.

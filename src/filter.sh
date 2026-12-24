@@ -67,9 +67,7 @@ stow_sh::reset_stowignore() {
 
 # Check if a path matches any .stowignore glob pattern.
 #
-# Also always excludes .stowignore itself, and .stowrc at the package root, which
-# holds options of stow.sh if the package is the source directory. A deeper .stowrc
-# is package content.
+# Also always excludes .stowignore itself.
 #
 # Matching rules: a pattern is checked against the path and every ancestor
 # directory, so ".github" excludes ".github/CODEOWNERS" and "src/lib" excludes
@@ -86,7 +84,7 @@ stow_sh::reset_stowignore() {
 stow_sh::match_stowignore() {
     local path="$1"
 
-    if [[ "${path##*/}" == ".stowignore" || "$path" == ".stowrc" ]]; then
+    if [[ "${path##*/}" == ".stowignore" ]]; then
         return 0
     fi
 
@@ -237,10 +235,23 @@ stow_sh::__match_git_ignored() {
     [[ "$_stow_sh_git_mode" == true && -n "${git_ignored[$1]+set}" ]]
 }
 
+# Check if a path is the .stowrc file that holds the options of stow.sh. That is
+# the one at the root of a package that is the source directory. Each other .stowrc
+# is package content, for example the ~/.stowrc of GNU Stow.
+#
+# Reads pkg_dir from the calling stow_sh::filter_candidates.
+#
+# Usage: stow_sh::__match_own_stowrc path
+# Returns: 0 if matched (should ignore), 1 otherwise
+stow_sh::__match_own_stowrc() {
+    [[ "$1" == ".stowrc" && "$pkg_dir" -ef "${_stow_sh_source:-}" ]]
+}
+
 # The filter layers in evaluation order, one "name:predicate" entry each. A
 # predicate takes a path and returns 0 to exclude it.
 _stow_sh_filter_layers=(
     ".stowignore:stow_sh::match_stowignore"
+    ".stowrc:stow_sh::__match_own_stowrc"
     "gitignore:stow_sh::__match_git_ignored"
     "regex ignore:stow_sh::match_regex_ignore"
     "glob ignore:stow_sh::match_glob_ignore"

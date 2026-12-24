@@ -88,6 +88,9 @@ declare -gA _stow_sh_claim_keys=()
 # pass, not a link, so --defer and --override do not apply to it.
 declare -gA _stow_sh_claim_moves=()
 
+# Links that this pass made. No application wrote through one of them yet.
+declare -gA _stow_sh_made_links=()
+
 # Paths that a dry-run pass would delete: links, and directories that the
 # parent cleanup would find empty. They are still on disk, and the later
 # operations of the pass must not see them. Always empty in a real pass. A path
@@ -118,6 +121,7 @@ stow_sh::begin_pass() {
     _stow_sh_claimed_under=()
     _stow_sh_claim_keys=()
     _stow_sh_claim_moves=()
+    _stow_sh_made_links=()
     _stow_sh_vacated=()
     _stow_sh_vacate_left=()
     _stow_sh_unfolded_folds=()
@@ -458,12 +462,16 @@ stow_sh::__make_link() {
         stow_sh::log error "Refusing to create a link in the directory '$2'"
         return 1
     fi
-    ln -sn -- "$1" "$2"
+    ln -sn -- "$1" "$2" || return
+    _stow_sh_made_links["$2"]=1
 }
 
 # Move a file or a directory to a path. A file there is replaced. A directory
 # there, also through a symlink, is an error, because mv would move the entry
 # into it. No option against that exists on each platform.
+#
+# -f keeps mv from asking about a file without write permission on a terminal. The
+# answer "no" would stop a run in the middle.
 #
 # Usage: stow_sh::__move source_path dest_path
 # Returns: 0 on success, 1 if the path is a directory, or the status of mv
@@ -472,7 +480,7 @@ stow_sh::__move() {
         stow_sh::log error "Refusing to move '$1' into the directory '$2'"
         return 1
     fi
-    mv -- "$1" "$2"
+    mv -f -- "$1" "$2"
 }
 
 # Replace a directory symlink with an empty real directory.
@@ -1752,11 +1760,24 @@ stow_sh::__replace_link() {
 
 # Delete the link of another package under --override, and report it.
 #
+# A fold point can serve files that an application wrote through it. They stay in
+# the package, so a warning names the place. A link that this pass made serves no
+# such file.
+#
 # Usage: stow_sh::__override_link link_path label target_dir
 # Returns: as __replace_link
 stow_sh::__override_link() {
-    local detail=" (link of package $2)"
-    stow_sh::__replace_link override "$1" "$detail" "$detail" "$3"
+    local detail=" (link of package $2)" served="" rc=0
+    if [[ -d "$1" && -z "${_stow_sh_made_links[$1]+set}" ]]; then
+        stow_sh::__canonical_path "$1"
+        # shellcheck disable=SC2154  # set by __canonical_path (path.sh)
+        served="$_stow_sh_canonical"
+    fi
+    stow_sh::__replace_link override "$1" "$detail" "$detail" "$3" || rc=$?
+    if [[ -n "$served" && $rc -ne 1 ]] && ! stow_sh::is_preflight; then
+        stow_sh::log warn "'$1' served a directory of package $2. Its files stay in the package at '$served'."
+    fi
+    return "$rc"
 }
 
 # Decide whether --force may delete a path. Refuses, with an error, in two

@@ -755,8 +755,8 @@ ops() {
     [ "$_stow_sh_scanned_dir" = '~/a b$(x)' ]
     [ "$_stow_sh_scanned_dotfiles" = true ]
     [ -z "$_stow_sh_dir" ]
-    ! stow_sh::is_dotfiles
-    ! stow_sh::is_force
+    [ "$_stow_sh_dotfiles" = false ]
+    [ "$_stow_sh_force" = false ]
 
     stow_sh::__scan_source_dir
     [ -z "$_stow_sh_scanned_dir" ]
@@ -1026,7 +1026,7 @@ rc_error() {
     run parse_rc -G pkg
     [ "$status" -eq 1 ]
     [[ "$output" != *$'\e'* ]]
-    [[ "${lines[0]}" == *".stowrc:1: Unknown option: --x\\E]0;title\\a'" ]]
+    [[ "${lines[0]}" == *".stowrc:1: A control character is not permitted: "*"--x\\E]0;title\\a"* ]]
 }
 
 @test "stowrc: an error of the command line does not name the file" {

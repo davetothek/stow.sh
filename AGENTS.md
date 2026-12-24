@@ -99,7 +99,7 @@ stow.sh/
 │   ├── filter.bats          # Tests for filter.sh (46 tests)
 │   ├── fold.bats            # Tests for fold.sh: folding, barriers, exclusions (42 tests)
 │   ├── generate.bats        # Tests for generate.sh: completion and man page (47 tests)
-│   ├── integration.bats     # End-to-end tests via bin/stow.sh, incl. atomicity + dotfiles (252 tests)
+│   ├── integration.bats     # End-to-end tests via bin/stow.sh, incl. atomicity + dotfiles (254 tests)
 │   ├── list.bats            # Tests for list.sh: the states of -L (38 tests)
 │   ├── path.bats            # Tests for path.sh: path and directory helpers (27 tests)
 │   ├── scan.bats            # Tests for scan.sh (10 tests)
@@ -650,8 +650,10 @@ pattern options add up. No other `.stowrc` is read.
 - `_STOW_SH_RC_REFUSED` lists the refused options: actions, `-d`, `-f`,
   `--adopt`, `--no-stowrc`, `--help`, `--version`, `--completion`, `--man`, `--`.
 - `--no-stowrc`, `--help`, `--version`, `--completion` and `--man` skip the file.
-- The filter never gives `.stowrc` at a package root as a candidate
-  (`match_stowignore`).
+- The filter excludes the file when the source directory is the package
+  (`__match_own_stowrc`). The `.stowrc` of another package is content.
+- A line with a control character, except TAB, is an error, because a value can
+  come back in a message of any module.
 
 ### Portability
 
@@ -775,14 +777,14 @@ chore: bump version to 0.9.0
 - **Portable tests**: use the helpers of `test/helpers.bash` and no GNU-only
   option
 - **Test location**: `test/*.bats`, fixtures in `test/fixtures/`
-- **Coverage** (765 tests):
+- **Coverage** (767 tests):
   - `args.bats` — option and package parsing, action flags, auto-discovery, path setup, target overlap, mutual exclusion, `.stowrc`, sync of parser, usage text, `docs/usage.md` and `.stowrc` classes (121)
   - `conditions.bats` — annotation parsing, path sanitization, condition evaluation, os and os-like names, plugins, directory propagation (57)
   - `dotfiles.bats` — `dot-` name translation in both directions (13)
   - `filter.bats` — git-aware (incl. names git quotes), regex, glob filtering, stowignore matching (46)
   - `fold.bats` — directory folding with annotation taint, XDG barriers, filesystem completeness, exclusion awareness, output order (42)
   - `generate.bats` — usage text records, the three completion scripts, package name completion, man page (47)
-  - `integration.bats` — end-to-end via `bin/stow.sh`: operations, folding, conditions, conflicts, atomicity, auto-unfold, stale and shared fold points, claims, `--defer`/`--override`, `.stowrc`, reports (252)
+  - `integration.bats` — end-to-end via `bin/stow.sh`: operations, folding, conditions, conflicts, atomicity, auto-unfold, stale and shared fold points, claims, `--defer`/`--override`, `.stowrc`, reports (254)
   - `list.bats` — each state of `-L`, output format, no change on disk (38)
   - `path.bats` — parent, relative and canonical paths, containment, ancestor sets, listing, emptiness, link content (27)
   - `scan.bats` — recursive scanning, dotfiles, annotated filenames, spaces, newlines (10)

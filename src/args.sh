@@ -756,6 +756,12 @@ stow_sh::__parse_stowrc() {
         line="${line%"${line##*[![:space:]]}"}"
         [[ -n "$line" && "$line" != \#* ]] || continue
         _stow_sh_option_origin="$file:$number: "
+        # A value can come back in a message of any module, and a terminal must not
+        # receive a control sequence from the file. A TAB is a blank.
+        if [[ "${line//$'\t'/}" == *[[:cntrl:]]* ]]; then
+            stow_sh::__option_error "A control character is not permitted: '$line'"
+            exit 1
+        fi
         stow_sh::__split_rc_line "$line" "$dir"
         stow_sh::__parse_options "${_stow_sh_rc_words[@]}"
         _stow_sh_rc_lines+=("$line")

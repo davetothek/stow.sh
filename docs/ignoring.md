@@ -19,9 +19,8 @@ Put a file with the name `.stowignore` at the top level of the package.
 - A line that starts with `#` is a comment.
 - If a pattern matches a directory, stow.sh ignores all that is below it.
 - stow.sh never stows the `.stowignore` file.
-- stow.sh never stows a `.stowrc` file at the top level of a package. It stows a
-  `.stowrc` file in a subdirectory. [`.stowrc`](usage.md#default-options-stowrc)
-  holds default options of stow.sh.
+- stow.sh never stows its own [`.stowrc`](usage.md#default-options-stowrc) file from
+  the source directory.
 
 The form of the pattern controls what it can match:
 

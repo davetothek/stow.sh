@@ -116,8 +116,10 @@ The file can come with a repository of another person. Its `--target` sets the
 location of the links. Use `-n -v` before the first run. `-v` shows the options of the
 file, and `-n` shows the path of each link.
 
-stow.sh never stows a `.stowrc` file at the top level of a package. It stows a
-`.stowrc` file in a subdirectory of a package.
+stow.sh never stows this file, also when the source directory is the package. A
+`.stowrc` file in a different package is package content, and stow.sh stows it.
+
+A control character in the file is an error. A TAB is permitted.
 
 ## Man page
 
@@ -234,7 +236,7 @@ the package, the link path, and usually a detail.
 |-------|---------|
 | `linked` | The link path is a symlink to the file |
 | `folded` | A symlink to a directory above the link path gives the file |
-| `missing` | Nothing is at the link path |
+| `missing` | Nothing is at the link path. A stow can still find a conflict if a symlink of yours is in the path |
 | `stale` | The path has a link of this package, but a stow with these options does not make it. `-R` repairs it. |
 | `other` | The path has a link of a different package |
 | `blocked` | Something that stow.sh did not make is at the path, or a stow cannot make a link there |

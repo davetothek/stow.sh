@@ -4523,7 +4523,8 @@ _stowrc() {
         echo --bogus > "$dir/.stowrc"
     done
     cd "$TEST_DIR/cwd"
-    _stow a tools/b
+    # That of package a is content, and it is a file of the user at the target.
+    _stow --ignore='^\.stowrc$' a tools/b
     [ -L "$TARGET_DIR/f" ]
     [ -L "$TARGET_DIR/g" ]
 }
@@ -4593,18 +4594,16 @@ _stowrc() {
     [ ! -s "$TEST_DIR/log" ]
 }
 
-@test "integration: .stowrc at the package root is not stowed, a deeper one is" {
+@test "integration: .stowrc of a package is content, as each other file" {
     _package a .stowrc f sub/.stowrc sub/g
     _stow_predicted a
-    [ ! -e "$TARGET_DIR/.stowrc" ]
+    [ -L "$TARGET_DIR/.stowrc" ]
     [ -L "$TARGET_DIR/f" ]
-    # The directory beside the file folds.
     [ -L "$TARGET_DIR/sub" ]
     [ -f "$TARGET_DIR/sub/.stowrc" ]
     run _stow -L a
     [ "$status" -eq 0 ]
-    [ "$(wc -l <<< "$output")" -eq 3 ]
-    [[ "$output" != *"/home/.stowrc"* ]]
+    [[ "$output" == *$'linked\ta\t'"$TARGET_DIR/.stowrc"* ]]
 }
 
 @test "integration: .stowrc is not stowed in self-stow mode" {
@@ -4639,4 +4638,30 @@ _stowrc() {
     run "$bundle" -d "$SOURCE_DIR" a
     [ "$status" -eq 1 ]
     [ "$output" = "[ERR] $SOURCE_DIR/.stowrc:1: Option --force is not allowed in this file" ]
+}
+
+@test "integration: .stowrc sends no control sequence to the terminal" {
+    _package a f
+    local line
+    for line in $'--target /x/no\033]0;t\a/y' $'-I \033[31m' $'--verbose=3\r\033'; do
+        _stowrc -G "$line"
+        _stow_refused "A control character is not permitted" a
+        [[ "$output" != *$'\033'* ]]
+    done
+    _stowrc $'-G\t' $'--target\t~'
+    _stow_predicted a
+}
+
+@test "integration: --override of a fold point names the place of its files" {
+    _package a d/x
+    _package b d
+    _stow a
+    echo state > "$TARGET_DIR/d/state"
+    run _stow -n --override=d b
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"Its files stay in the package at '$SOURCE_DIR/a/d'"* ]]
+    run _stow --override=d b
+    [ "$status" -eq 0 ]
+    [ "$(grep -c "Its files stay in the package at '$SOURCE_DIR/a/d'" <<< "$output")" -eq 1 ]
+    [ "$(cat "$SOURCE_DIR/a/d/state")" = state ]
 }

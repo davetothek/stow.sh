@@ -148,7 +148,8 @@ bats_require_minimum_version 1.5.0
     put "$PKG/app/rc"
     stow -G pkg
     mv "$PKG/app" "$PKG/app##!no"
-    [ ! -e "$TARGET_DIR/app" ] && [ -L "$TARGET_DIR/app" ]
+    [ ! -e "$TARGET_DIR/app" ]
+    [ -L "$TARGET_DIR/app" ]
     list -G pkg
     expect $'blocked\tapp/rc\t'"$TARGET_DIR/app is not a directory"
     run stow -G -n -R pkg
