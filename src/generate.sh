@@ -143,7 +143,7 @@ stow_sh::complete_packages() {
     if [[ "$dir" == '~' || "$dir" == '~'/* ]]; then
         dir="${HOME:-}${dir:1}"
     fi
-    # find takes a path that starts with "-" for an option.
+    # A relative path that starts with "-" must not read as an option of a tool.
     [[ "$dir" == /* ]] || dir="./$dir"
     # An error in .stowrc ends only the subshell, and the file then has no effect.
     # shellcheck disable=SC2154  # set by __scan_source_dir (args.sh)

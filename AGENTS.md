@@ -102,7 +102,7 @@ stow.sh/
 │   ├── integration.bats     # End-to-end tests via bin/stow.sh, incl. atomicity + dotfiles (252 tests)
 │   ├── list.bats            # Tests for list.sh: the states of -L (38 tests)
 │   ├── path.bats            # Tests for path.sh: path and directory helpers (27 tests)
-│   ├── scan.bats            # Tests for scan.sh (9 tests)
+│   ├── scan.bats            # Tests for scan.sh (10 tests)
 │   ├── stow.bats            # Tests for stow.sh: stow/unstow operations (96 tests)
 │   ├── version.bats         # Tests for the Bash version check and bin/stow.sh (4 tests)
 │   ├── xdg.bats             # Tests for xdg.sh: XDG barrier computation (12 tests)
@@ -775,7 +775,7 @@ chore: bump version to 0.9.0
 - **Portable tests**: use the helpers of `test/helpers.bash` and no GNU-only
   option
 - **Test location**: `test/*.bats`, fixtures in `test/fixtures/`
-- **Coverage** (764 tests):
+- **Coverage** (765 tests):
   - `args.bats` — option and package parsing, action flags, auto-discovery, path setup, target overlap, mutual exclusion, `.stowrc`, sync of parser, usage text, `docs/usage.md` and `.stowrc` classes (121)
   - `conditions.bats` — annotation parsing, path sanitization, condition evaluation, os and os-like names, plugins, directory propagation (57)
   - `dotfiles.bats` — `dot-` name translation in both directions (13)
@@ -785,7 +785,7 @@ chore: bump version to 0.9.0
   - `integration.bats` — end-to-end via `bin/stow.sh`: operations, folding, conditions, conflicts, atomicity, auto-unfold, stale and shared fold points, claims, `--defer`/`--override`, `.stowrc`, reports (252)
   - `list.bats` — each state of `-L`, output format, no change on disk (38)
   - `path.bats` — parent, relative and canonical paths, containment, ancestor sets, listing, emptiness, link content (27)
-  - `scan.bats` — recursive scanning, dotfiles, annotated filenames, spaces, newlines (9)
+  - `scan.bats` — recursive scanning, dotfiles, annotated filenames, spaces, newlines (10)
   - `stow.bats` — stow/unstow operations: conflicts, force, adopt, dry-run, auto-unfold, stale fold points and eviction, the sweep, failed commands, link and move helpers (96)
   - `version.bats` — Bash version check, entry points, symlinks to `bin/stow.sh` (4)
   - `xdg.bats` — XDG barrier computation from environment variables (12)
