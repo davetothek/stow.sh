@@ -34,7 +34,7 @@ BUNDLE        := $(DIST)/stow.sh
 # $(call require,tool,hint) — abort with a clear message when a tool is missing.
 require = @command -v $(1) >/dev/null 2>&1 || { echo >&2 "ERROR: $(1) not found. $(2)"; exit 1; }
 
-.PHONY: help all install uninstall hooks lint fmt test bundle toc clean release vars print-vars
+.PHONY: help all install uninstall hooks lint fmt test test-portable bundle toc clean release vars print-vars
 
 help: ## Show this help
 	@echo "Usage: make <target> [PREFIX=... DESTDIR=...]"
@@ -84,6 +84,9 @@ fmt: ## Format shell sources in place with shfmt
 test: ## Run the bats test suite
 	$(call require,bats,Install bats-core.)
 	@bats --verbose-run test/
+
+test-portable: ## Run the test suite with the fallbacks for BSD and BusyBox tools
+	@STOW_SH_PORTABLE=1 $(MAKE) --no-print-directory test
 
 # ── Build & release ─────────────────────────────────────────────────────────
 
