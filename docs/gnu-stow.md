@@ -22,6 +22,7 @@ The table shows the differences.
 | Split of a directory that a different package folded | ✓ | [✓](folding.md#shared-directories) |
 | [`--defer` / `--override`](usage.md#defer-and-override) | ✓ | ✓ |
 | Repair of a [stale fold point](folding.md#stale-fold-points) | – | ✓ |
+| [List of the state of each file](usage.md#list) (`-L`) | – | ✓ |
 | Default options in `.stowrc` | ✓ | [✓](#default-options) |
 | `-p`/`--compat` | ✓ | – |
 | `.stow-global-ignore` | ✓ | – |

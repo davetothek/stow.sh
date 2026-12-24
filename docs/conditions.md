@@ -75,7 +75,8 @@ On macOS and BSD:
 ## Custom conditions
 
 When stow.sh starts, it reads each `.sh` file in
-`$XDG_CONFIG_HOME/stow.sh/conditions/`.
+`$XDG_CONFIG_HOME/stow.sh/conditions/`. If `XDG_CONFIG_HOME` is not set, the
+directory is `~/.config/stow.sh/conditions/`.
 
 To add a condition:
 

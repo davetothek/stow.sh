@@ -14,6 +14,8 @@ A directory folds only if all of these are true:
 
 - stow.sh stows each file in the directory. No filter removes a file.
 - No file or directory below it has a `##` annotation.
+- With `--dotfiles`, no name below it starts with `dot-`.
+- No other package of the run needs the directory.
 - The directory is not an XDG barrier.
 
 `--no-folding` links each file independently.
@@ -84,8 +86,9 @@ folded directory contains one of these:
 - a file that gets a different name in this run (`--dotfiles`, or a new `##`
   annotation)
 
-`--override` is the one exception. It replaces a matching link of a package that
-you did not name. It does not split a fold point that stow.sh must keep.
+`--override` and `--force` are the exceptions. `--override` replaces a matching
+link of a package that you did not name. `--force` replaces each such link. The
+two options do not split a fold point that stow.sh must keep.
 
 To correct the conflict, name the two packages in one run. The rules for
 [stale fold points](#stale-fold-points) then apply.

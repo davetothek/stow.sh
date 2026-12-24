@@ -37,10 +37,10 @@ links.
 
 ```
 $ tree -a ~/dotfiles               $ stow.sh -t ~ -d ~/dotfiles bash
-~/dotfiles                         + ~/.bashrc       -> dotfiles/bash/.bashrc
+~/dotfiles                         + stow bash (2 targets)
 └── bash                           + ~/.bash_profile -> dotfiles/bash/.bash_profile
-    ├── .bashrc
-    └── .bash_profile
+    ├── .bash_profile              + ~/.bashrc -> dotfiles/bash/.bashrc
+    └── .bashrc
 ```
 
 Each directory at the top level is a **package**. In the example, `bash` is a
@@ -141,6 +141,9 @@ file. If it finds a conflict, it stops and changes nothing.
   directory.
 - **[Dotfiles mode](docs/dotfiles.md):** with `--dotfiles`, you keep
   `dot-bashrc` in the repository, and stow.sh links it as `.bashrc`.
+- **[List](docs/usage.md#list):** `-L` shows the state of each file at the target.
+- **[Package precedence](docs/usage.md#defer-and-override):** when two packages
+  contain the same path, `--defer` or `--override` selects one.
 - **[Default options](docs/usage.md#default-options-stowrc):** a `.stowrc` file in
   the source directory holds the options that you use in each run.
 - **[Safe operation](docs/usage.md#conflicts):** stow.sh does not replace your

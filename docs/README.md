@@ -5,8 +5,8 @@ the first commands. These pages give the details.
 
 | Page | Contents |
 |------|----------|
-| [Usage](usage.md) | The options, packages and actions, the report lines, conflicts |
-| [Ignoring files](ignoring.md) | `.stowignore`, the git filter, `-i` and `-I` |
+| [Usage](usage.md) | The options, `.stowrc`, the man page, shell completion, packages and actions, `-L`, reports, conflicts, `--defer` and `--override` |
+| [Ignoring files](ignoring.md) | `.stowignore`, `.stowrc`, the git filter, `-i` and `-I` |
 | [Conditional dotfiles](conditions.md) | `##` annotations, the built-in conditions, your own conditions |
 | [Dotfiles mode](dotfiles.md) | `--dotfiles`: keep `dot-foo` in the repository, link it as `.foo` |
 | [Directory folding](folding.md) | Fold points, XDG barriers, auto-unfold, shared directories, stale fold points |
