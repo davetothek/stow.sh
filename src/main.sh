@@ -173,7 +173,8 @@ main() {
     # Phase 1 — conflict pre-flight. Run every operation mutation-free; if any
     # unresolved conflict exists, abort with ZERO changes. This is the
     # all-or-nothing guarantee GNU Stow provides: never leave a half-applied
-    # tree. Conflicts resolvable by --force/--adopt are not flagged here.
+    # tree. Conflicts that --force, --adopt, --defer or --override resolves are
+    # not flagged here.
     _stow_sh_preflight=true
     _stow_sh_dry_run=true
     local preflight_ok=true
@@ -182,7 +183,7 @@ main() {
     _stow_sh_preflight=false
 
     if [[ "$preflight_ok" == false ]]; then
-        stow_sh::log error "Aborting: the pre-flight reported the errors above — no changes made. For a conflict with an existing file, --force (overwrite) or --adopt (absorb it into the package) can resolve it."
+        stow_sh::log error "Aborting: the pre-flight reported the errors above — no changes made. For a conflict with an existing file, --force (overwrite) or --adopt (absorb it into the package) can resolve it. For a link of another package, see --defer and --override."
         exit 1
     fi
 

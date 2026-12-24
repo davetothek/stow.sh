@@ -605,3 +605,39 @@ ops() {
     [ "$_stow_sh_target" = "/dst" ]
     stow_sh::is_dry_run
 }
+
+@test "parse_args: --defer and --override take both spellings and repeat" {
+    local option
+    for option in defer override; do
+        local -n regexes="_stow_sh_$option"
+        regexes=()
+        parse_no_git "--$option" 'a|b' "--$option=\\.bashrc" -S pkg
+        [ "${#regexes[@]}" -eq 2 ]
+        [ "${regexes[0]}" = '^(a|b)' ]
+        [ "${regexes[1]}" = '^(\.bashrc)' ]
+    done
+}
+
+@test "parse_args: --defer and --override require a value" {
+    local option
+    for option in --defer --override; do
+        run parse_no_git "$option"
+        [ "$status" -eq 1 ]
+        [[ "$output" == *"Option $option requires a value"* ]]
+        run parse_no_git "$option=" -S pkg
+        [ "$status" -eq 1 ]
+        [[ "$output" == *"Option $option requires a value"* ]]
+    done
+}
+
+@test "parse_args: an invalid --defer or --override regex is an error that names it" {
+    local option
+    for option in defer override; do
+        run parse_no_git "--$option" '(' -S pkg
+        [ "$status" -eq 1 ]
+        [[ "$output" == *"Invalid $option regex: '('"* ]]
+        run parse_no_git "--$option=a)|(b" -S pkg
+        [ "$status" -eq 1 ]
+        [[ "$output" == *"Invalid $option regex: 'a)|(b'"* ]]
+    done
+}

@@ -69,7 +69,8 @@ The split is also correct below a symlink of yours, such as
 
 These are conflicts:
 
-- The two packages contain the same file.
+- The two packages contain the same file, and no
+  [`--defer` or `--override`](usage.md#defer-and-override) regex matches it.
 - The split would hide something that the other package supplies at the
   target, and you did not name that package in the run.
 
@@ -82,6 +83,9 @@ folded directory contains one of these:
 - a file with a `##` condition that is false in this run
 - a file that gets a different name in this run (`--dotfiles`, or a new `##`
   annotation)
+
+`--override` is the one exception. It replaces a matching link of a package that
+you did not name. It does not split a fold point that stow.sh must keep.
 
 To correct the conflict, name the two packages in one run. The rules for
 [stale fold points](#stale-fold-points) then apply.

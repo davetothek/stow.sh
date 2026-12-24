@@ -16,12 +16,13 @@
 # the package stays.
 #
 # Depends on: log.sh, args.sh (is_dry_run, is_force, is_adopt, is_evict, the
-#             source directory _stow_sh_source, and _stow_sh_run_packages),
+#             source directory _stow_sh_source, _stow_sh_run_packages, and the
+#             regex lists _stow_sh_defer and _stow_sh_override),
 #             path.sh (parent, relative paths, ancestor walks, listings),
 #             conditions.sh (check_conditions, sanitize_path, has_annotation),
 #             dotfiles.sh (dotfiles_translate), resolve.sh (link paths, and
 #             the targets of another package for a split), fold.sh
-#             (__dir_has_files)
+#             (__dir_has_files), filter.sh (__matches_any_regex)
 
 # Cache of symlink contents (link_path → readlink output). The conflict
 # pre-flight and the apply pass read the same links; caching halves the
@@ -83,6 +84,10 @@ declare -gA _stow_sh_claimed_under=()
 # foreign symlink, where the claim uses the canonical path.
 declare -gA _stow_sh_claim_keys=()
 
+# Claims of eviction destinations. Such a path holds a file of the user after the
+# pass, not a link, so --defer and --override do not apply to it.
+declare -gA _stow_sh_claim_moves=()
+
 # Paths that a dry-run pass would delete: links, and directories that the
 # parent cleanup would find empty. They are still on disk, and the later
 # operations of the pass must not see them. Always empty in a real pass. A path
@@ -112,6 +117,7 @@ stow_sh::begin_pass() {
     _stow_sh_claims=()
     _stow_sh_claimed_under=()
     _stow_sh_claim_keys=()
+    _stow_sh_claim_moves=()
     _stow_sh_vacated=()
     _stow_sh_vacate_left=()
     _stow_sh_unfolded_folds=()
@@ -689,6 +695,10 @@ stow_sh::__sweep() {
 
         if [[ "$is_dir" == false ]]; then
             stow_sh::__unlink_swept_link "$entry" "$link_path" "$real_path" "$target_dir" || had_error=true
+        elif [[ -n "${_stow_sh_claims[$real_path]+set}" ]]; then
+            # This pass has a link here, of another package. A dry-run still
+            # sees the fold point that the link replaces.
+            continue
         elif [[ -L "$link_path" ]]; then
             stow_sh::__canonical_path "$link_path"
             link_target="$_stow_sh_canonical"
@@ -966,6 +976,92 @@ stow_sh::__find_fold_package() {
     return 1
 }
 
+# Find the package that a link belongs to, if that is certain.
+#
+# A package of the run is certain, and so is a package at the top level of the
+# source directory, also one that is a symlink to another place. A hidden
+# directory (.git) and a directory at a deeper level are not, if the run does not
+# name them. A deeper one can be the content of a package, and a link of the user
+# into it has the form of a link of a package.
+#
+# Usage: stow_sh::__find_link_owner holder link_path target_dir
+#   holder — canonical path that the link leads to
+# Sets: _stow_sh_link_owner
+#       _stow_sh_owner_label — name of the package for a message: the path in the
+#           source directory, or the last component of a path outside it
+# Returns: 0 if a certain package has this link, 1 otherwise
+stow_sh::__find_link_owner() {
+    stow_sh::__find_fold_package "$@" || return 1
+    _stow_sh_link_owner="$_stow_sh_fold_package"
+
+    local package is_certain=false
+    if [[ "${_stow_sh_link_owner%/*}" == "${_stow_sh_source%/}" && "${_stow_sh_link_owner##*/}" != .* ]]; then
+        is_certain=true
+    else
+        for package in "${_stow_sh_run_packages[@]}" "${_stow_sh_outer_packages[@]}"; do
+            [[ "$package" == "$_stow_sh_link_owner" ]] || continue
+            is_certain=true
+            break
+        done
+    fi
+    [[ "$is_certain" == true ]] || return 1
+
+    _stow_sh_owner_label="${_stow_sh_link_owner##*/}"
+    if [[ "$_stow_sh_link_owner" == "${_stow_sh_source%/}"/* ]]; then
+        _stow_sh_owner_label="${_stow_sh_link_owner#"${_stow_sh_source%/}"/}"
+    fi
+}
+
+# Check if a package meets the link of another package, and only one of the two
+# can have the path. Two directories can share the path: the fold point splits.
+#
+# Usage: stow_sh::__is_link_of_other source_path link_path holder pkg_dir target_dir
+#   holder — canonical path that the link leads to, or an empty string
+# Sets: _stow_sh_owner_label — the other package
+# Returns: 0 if another package has the link, 1 otherwise
+stow_sh::__is_link_of_other() {
+    [[ -n "$3" ]] || return 1
+    [[ -d "$1" && -d "$3" ]] && return 1
+    stow_sh::__find_link_owner "$3" "$2" "$5" || return 1
+    [[ "$_stow_sh_link_owner" != "$4" ]]
+}
+
+# Decide between two packages for one link path, with the regexes of --defer and
+# --override. The regexes match the link path relative to the target directory,
+# as the package gives it.
+#
+# The check of the claims and the check of the disk both ask this function. A
+# condition in only one of them would let the pre-flight pass and the apply pass
+# fail.
+#
+# Usage: stow_sh::__precedence source_path link_path holder pkg_dir target_dir
+#   holder — canonical path that the link of the other package leads to
+# Sets: _stow_sh_precedence — "defer" to keep the link, "override" to replace it
+#       _stow_sh_owner_label — the other package
+# Returns: 0 if a regex decides, 1 otherwise
+stow_sh::__precedence() {
+    # shellcheck disable=SC2154  # set by parse_args (args.sh)
+    [[ ${#_stow_sh_defer[@]} -gt 0 || ${#_stow_sh_override[@]} -gt 0 ]] || return 1
+    stow_sh::__is_link_of_other "$@" || return 1
+
+    local rel="${2#"${5%/}"/}"
+    if stow_sh::__matches_any_regex "$rel" _stow_sh_defer; then
+        _stow_sh_precedence=defer
+    elif stow_sh::__matches_any_regex "$rel" _stow_sh_override; then
+        _stow_sh_precedence=override
+    else
+        return 1
+    fi
+}
+
+# Report a path that a package leaves to another package.
+#
+# Usage: stow_sh::__report_deferred link_path label
+stow_sh::__report_deferred() {
+    stow_sh::log debug 1 "Skipping '$1' — deferred to package '$2'"
+    stow_sh::report "~" "skip $1 (deferred to package $2)"
+}
+
 # Split a fold point of another package, so that this package can link into the
 # same directory. A real directory takes the place of the fold point, and the
 # other package gets a link for each of its targets there. __targets_into folds
@@ -998,6 +1094,10 @@ stow_sh::__split_fold() {
     # package that the caller stows.
     local -A _stow_sh_planned_links=() _stow_sh_planned_sources=() _stow_sh_planned_source_dirs=()
     local _stow_sh_pkg_mutated=false _stow_sh_fold_kept=false
+
+    # The links of the other package restore what the fold point served, so
+    # --defer and --override do not apply to them.
+    local -a _stow_sh_defer=() _stow_sh_override=()
 
     local -a other_targets=() split_targets=()
     local target can_split=true remedy=""
@@ -1206,6 +1306,7 @@ stow_sh::__unfold_stale_walk() {
             continue
         fi
         stow_sh::__claim "$entry" "$dest" "$real_dest" "$target_dir"
+        _stow_sh_claim_moves["$real_dest"]=1
         rc=0
         stow_sh::__run_op \
             "evict: '$entry' -> '$dest'" \
@@ -1256,27 +1357,49 @@ stow_sh::__each_child() {
 # Three cases are conflicts: the link path has another source, the link path
 # lies below a link to another source, and a file claims a path that has links
 # below it. A directory source in the last case is not a conflict, because it
-# auto-unfolds.
+# auto-unfolds. --defer and --override can resolve the first case, if the other
+# source belongs to another package.
 #
-# Usage: stow_sh::__check_claims source_path link_path target_dir
-# Returns: 0 if the link fits the claims, 1 on a conflict
+# Usage: stow_sh::__check_claims source_path claim_key target_dir pkg_dir link_path
+#   claim_key — link_path, or its canonical path
+# Sets: _stow_sh_owner_label — the other package, on return code 3
+# Returns: 0 if the link fits the claims, 1 on a conflict, 2 if nothing is left
+#          to do (deferred, or the claimed link leads to the same file), 3 if the
+#          link replaces the link of another package
 stow_sh::__check_claims() {
     local source_path="$1"
-    local link_path="$2"
+    local claim_key="$2"
 
-    local claimed="${_stow_sh_claims[$link_path]:-}"
+    local claimed="${_stow_sh_claims[$claim_key]:-}"
     if [[ -n "$claimed" && "$claimed" != "$source_path" ]]; then
-        stow_sh::log error "Conflict: both '$claimed' and '$source_path' map to '$link_path'"
+        local holder hint=""
+        if [[ -z "${_stow_sh_claim_moves[$claim_key]+set}" ]]; then
+            stow_sh::__canonical_path "$claimed"
+            holder="$_stow_sh_canonical"
+            if stow_sh::__precedence "$source_path" "$5" "$holder" "$4" "$3"; then
+                if [[ "$_stow_sh_precedence" == defer ]]; then
+                    stow_sh::__report_deferred "$5" "$_stow_sh_owner_label"
+                    return 2
+                fi
+                stow_sh::__canonical_path "$source_path"
+                [[ "$_stow_sh_canonical" != "$holder" ]] && return 3
+                stow_sh::__log_already_stowed "'$5'"
+                return 2
+            fi
+            stow_sh::__is_link_of_other "$source_path" "$5" "$holder" "$4" "$3" \
+                && hint=" (--defer or --override decides between packages)"
+        fi
+        stow_sh::log error "Conflict: both '$claimed' and '$source_path' map to '$claim_key'$hint"
         return 1
     fi
-    if [[ -n "${_stow_sh_claimed_under[$link_path]+set}" && ! -d "$source_path" ]]; then
-        stow_sh::log error "Conflict: '$source_path' maps to '$link_path', which holds other links of this run"
+    if [[ -n "${_stow_sh_claimed_under[$claim_key]+set}" && ! -d "$source_path" ]]; then
+        stow_sh::log error "Conflict: '$source_path' maps to '$claim_key', which holds other links of this run"
         return 1
     fi
-    if stow_sh::__has_ancestor_in "$link_path" _stow_sh_claims "$3"; then
+    if stow_sh::__has_ancestor_in "$claim_key" _stow_sh_claims "$3"; then
         claimed="${_stow_sh_claims[$_stow_sh_parent]}"
         if ! stow_sh::__is_within "$source_path" "$claimed"; then
-            stow_sh::log error "Conflict: '$source_path' maps to '$link_path', below the path '$_stow_sh_parent' of '$claimed'"
+            stow_sh::log error "Conflict: '$source_path' maps to '$claim_key', below the path '$_stow_sh_parent' of '$claimed'"
             return 1
         fi
     fi
@@ -1289,15 +1412,21 @@ stow_sh::__check_claims() {
 # Usage: stow_sh::__is_claimed_by_other source_path link_path pkg_dir target_dir
 # Returns: 0 if another package holds the path, 1 otherwise
 stow_sh::__is_claimed_by_other() {
-    local claimed="${_stow_sh_claims[$2]:-}"
-    if [[ -z "$claimed" ]] && stow_sh::__has_ancestor_in "$2" _stow_sh_claims "$4"; then
+    [[ ${#_stow_sh_claims[@]} -gt 0 || ${#_stow_sh_claimed_under[@]} -gt 0 ]] || return 1
+
+    # The keys of the claims are real paths.
+    local claim_key claimed
+    stow_sh::__real_path "$2" "$4"
+    claim_key="$_stow_sh_real_path"
+    claimed="${_stow_sh_claims[$claim_key]:-}"
+    if [[ -z "$claimed" ]] && stow_sh::__has_ancestor_in "$claim_key" _stow_sh_claims "$4"; then
         claimed="${_stow_sh_claims[$_stow_sh_parent]}"
     fi
     if [[ -n "$claimed" ]]; then
         ! stow_sh::__is_within "$claimed" "$3"
         return
     fi
-    [[ -n "${_stow_sh_claimed_under[$2]+set}" && ! -d "$1" ]]
+    [[ -n "${_stow_sh_claimed_under[$claim_key]+set}" && ! -d "$1" ]]
 }
 
 # Collect the packages that lie outside the stow source directory: each visible
@@ -1470,14 +1599,15 @@ stow_sh::__check_ancestors() {
 # Handle a symlink that occupies the link path: accept it if it already
 # points to the source, or remove it under --force. A fold point of another
 # package is not removed if the source is a directory too: both packages can
-# link into a real directory there.
+# link into a real directory there. For another link of a package, the regexes of
+# --defer and --override decide before --force.
 #
 # Usage: stow_sh::__clear_symlink source_path link_path rel_source pkg_dir \
 #        target_dir
 #   rel_source — the link content that stow creates for source_path
 # Sets: _stow_sh_shared_fold — link_path, on return code 3
 # Returns: 0 if the link path is free, 1 on a conflict or a failed command, 2 if nothing is left
-#          to do (already stowed, or announced by a dry-run), 3 if a fold point
+#          to do (already stowed, deferred, or announced by a dry-run of --force), 3 if a fold point
 #          of another package must split first
 stow_sh::__clear_symlink() {
     local source_path="$1"
@@ -1513,8 +1643,27 @@ stow_sh::__clear_symlink() {
         return 3
     fi
 
+    if stow_sh::__precedence "$source_path" "$link_path" "$existing" "$pkg_dir" "$target_dir"; then
+        if [[ "$_stow_sh_precedence" == defer ]]; then
+            stow_sh::__release_claim "$link_path" "$target_dir"
+            stow_sh::__report_deferred "$link_path" "$_stow_sh_owner_label"
+            return 2
+        fi
+        # The package removes the link at this place itself on an unstow, so the
+        # guards of __check_force do not apply. A dry-run goes on, and announces
+        # the link too.
+        local rc=0
+        stow_sh::__override_link "$link_path" "$_stow_sh_owner_label" "$target_dir" || rc=$?
+        [[ $rc -ne 1 ]]
+        return
+    fi
+
     if ! stow_sh::is_force; then
-        stow_sh::log error "Conflict: '$link_path' is a symlink to '$existing_raw' (use --force to override)"
+        if stow_sh::__is_link_of_other "$source_path" "$link_path" "$existing" "$pkg_dir" "$target_dir"; then
+            stow_sh::log error "Conflict: '$link_path' is a link of package $_stow_sh_owner_label (-> '$existing_raw'); --defer keeps it, --override or --force replaces it"
+        else
+            stow_sh::log error "Conflict: '$link_path' is a symlink to '$existing_raw' (use --force to replace it)"
+        fi
         return 1
     fi
 
@@ -1547,6 +1696,15 @@ stow_sh::__replace_link() {
         "Removing conflicting symlink: '$link_path'" \
         "+" "$verb $link_path$detail" \
         stow_sh::__delete_link "$link_path"
+}
+
+# Delete the link of another package under --override, and report it.
+#
+# Usage: stow_sh::__override_link link_path label target_dir
+# Returns: as __replace_link
+stow_sh::__override_link() {
+    local detail=" (link of package $2)"
+    stow_sh::__replace_link override "$1" "$detail" "$detail" "$3"
 }
 
 # Decide whether --force may delete a path. Refuses, with an error, in two
@@ -1642,7 +1800,9 @@ stow_sh::__clear_real_path() {
 # The link path can be free (create), hold the correct symlink (skip), hold
 # another symlink (--force removes it), hold a real file (--adopt moves it
 # into the package, --force removes it), or hold a real directory where the
-# source is a directory too (auto-unfold: link each child).
+# source is a directory too (auto-unfold: link each child). Where the path has the
+# link of another package, on disk or as a claim of this pass, --defer skips the
+# path and --override replaces the link.
 #
 # The symlink content is always relative, from the canonical parent of the link.
 #
@@ -1668,12 +1828,23 @@ stow_sh::__create_link() {
         return 0
     fi
 
-    stow_sh::__check_claims "$source_path" "$link_path" "$target_dir" || return 1
+    # A claim of another package gives way under --override.
+    local take=false taken_label="" rc=0
+    stow_sh::__check_claims "$source_path" "$link_path" "$target_dir" "$pkg_dir" "$link_path" || rc=$?
+    case $rc in
+        0) ;;
+        2) return 0 ;;
+        3)
+            take=true
+            taken_label="$_stow_sh_owner_label"
+            ;;
+        *) return 1 ;;
+    esac
 
     # The steps below return 0 to go on, 1 on a conflict, 2 when nothing is
     # left to do for this link, and 3 when a fold point of another package must
     # split first. The link then starts again from the top.
-    local rc=0
+    rc=0
     stow_sh::__check_ancestors "$link_path" "$pkg_dir" "$target_dir" || rc=$?
     case $rc in
         0) ;;
@@ -1690,7 +1861,24 @@ stow_sh::__create_link() {
     local claim_path="$link_path"
     if [[ "$_stow_sh_ancestor_foreign" == true ]]; then
         claim_path="$_stow_sh_ancestor_canonical"
-        stow_sh::__check_claims "$source_path" "$claim_path" "$target_dir" || return 1
+        stow_sh::__check_claims "$source_path" "$claim_path" "$target_dir" "$pkg_dir" "$link_path" || rc=$?
+        case $rc in
+            0) ;;
+            2) return 0 ;;
+            3)
+                take=true
+                taken_label="$_stow_sh_owner_label"
+                ;;
+            *) return 1 ;;
+        esac
+        rc=0
+    fi
+    if [[ "$take" == true ]]; then
+        # In a dry-run, the disk does not show the link that this pass made for
+        # the other package. In a real pass, that link can have another name
+        # through a symlink of the user, so the cached content is not valid.
+        stow_sh::is_dry_run && _stow_sh_link_void=true
+        unset '_stow_sh_readlink_cache[$link_path]'
     fi
     stow_sh::__check_outside_source "$claim_path" "$pkg_dir" "$target_dir" || return 1
 
@@ -1706,7 +1894,7 @@ stow_sh::__create_link() {
     fi
 
     # In a dry-run, only the claim shows a link that this pass made before.
-    if stow_sh::is_dry_run && [[ -n "${_stow_sh_claims[$claim_path]+set}" ]]; then
+    if stow_sh::is_dry_run && [[ "${_stow_sh_claims[$claim_path]:-}" == "$source_path" ]]; then
         stow_sh::__log_already_stowed "'$link_path'"
         return 0
     fi
@@ -1720,6 +1908,13 @@ stow_sh::__create_link() {
     stow_sh::__parent_of "$claim_path"
     stow_sh::__relpath "$_stow_sh_parent" "$source_path"
     rel_source="$_stow_sh_rel"
+
+    # A real pass finds the link on disk, and __clear_symlink replaces it.
+    if [[ "$take" == true ]] && stow_sh::is_dry_run; then
+        stow_sh::__override_link "$link_path" "$taken_label" "$target_dir" || rc=$?
+        [[ $rc -eq 1 ]] && return 1
+        rc=0
+    fi
 
     if [[ "$_stow_sh_link_void" == true ]]; then
         # What a check finds through an unfolded fold point is the content of

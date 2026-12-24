@@ -4086,3 +4086,381 @@ _fold_shared() {
     [ "$status" -eq 0 ]
     [ "$output" = "$planned" ]
 }
+
+# ============================================================
+# --defer and --override
+# ============================================================
+
+# Run stow.sh without XDG barriers, and without git if GIT_FLAG does not say -g.
+_stow() {
+    "$STOW_SH" "${GIT_FLAG:--G}" --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" "$@"
+}
+
+# Write a file for each path, with the package name as its content.
+#
+# Usage: _package name path ...
+_package() {
+    local name="$1" path
+    shift
+    for path in "$@"; do
+        mkdir -p "$(dirname "$SOURCE_DIR/$name/$path")"
+        echo "$name" > "$SOURCE_DIR/$name/$path"
+    done
+}
+
+# Run stow.sh with -n and then for real. The dry-run must change nothing and
+# print the lines of the real run. The lines of the real run stay in $output.
+#
+# Usage: _stow_predicted [args ...]
+_stow_predicted() {
+    local before planned
+    before="$(_snapshot)"
+    run _stow -n "$@"
+    echo "$output"
+    [ "$status" -eq 0 ]
+    [ "$(_snapshot)" = "$before" ]
+    planned="$(sed -e 's/^? WOULD link /+ /' -e 's/^? WOULD unlink /- /' -e 's/^? WOULD /+ /' <<< "$output")"
+
+    run _stow "$@"
+    echo "$output"
+    [ "$status" -eq 0 ]
+    [ "$output" = "$planned" ]
+}
+
+# Run stow.sh and expect a conflict that changes nothing, with and without -n.
+#
+# Usage: _stow_refused text [args ...]
+_stow_refused() {
+    local before text="$1" dry
+    shift
+    before="$(_snapshot)"
+    for dry in -n ""; do
+        run _stow $dry "$@"
+        echo "$output"
+        [ "$status" -eq 1 ]
+        [[ "$output" == *"$text"* ]]
+        [ "$(_snapshot)" = "$before" ]
+    done
+}
+
+@test "integration: --defer keeps the link of another package" {
+    _package bash .bashrc
+    _package work .bashrc .vimrc
+    _stow bash
+
+    _stow_predicted --defer='\.bash' work
+    [[ "$output" == *"~ skip $TARGET_DIR/.bashrc (deferred to package bash)"* ]]
+    [ "$(cat "$TARGET_DIR/.bashrc")" = bash ]
+    [ "$(cat "$TARGET_DIR/.vimrc")" = work ]
+
+    # A second run finds nothing to do.
+    _stow_predicted --defer='\.bash' work
+    [ "$output" = "+ stow work (2 targets)
+~ skip $TARGET_DIR/.bashrc (deferred to package bash)" ]
+
+    # A deferred path belongs to its package for the rest of the run.
+    _package third .bashrc
+    _stow_predicted --defer='\.bash' work third
+    [[ "$output" == *"+ stow third (1 targets)
+~ skip $TARGET_DIR/.bashrc (deferred to package bash)"* ]]
+}
+
+@test "integration: --override replaces only the matching link of another package" {
+    _package bash .bashrc .profile
+    _package work .bashrc
+    _stow bash
+
+    _stow_predicted --override='\.bashrc' work
+    [[ "$output" == *"+ override $TARGET_DIR/.bashrc (link of package bash)
++ $TARGET_DIR/.bashrc -> ../dotfiles/work/.bashrc"* ]]
+    [ "$(cat "$TARGET_DIR/.bashrc")" = work ]
+    [ "$(cat "$TARGET_DIR/.profile")" = bash ]
+    [ "$(cat "$SOURCE_DIR/bash/.bashrc")" = bash ]
+}
+
+@test "integration: a link of another package without a match is a conflict" {
+    _package bash .bashrc
+    _package work .bashrc
+    _stow bash
+
+    local text="Conflict: '$TARGET_DIR/.bashrc' is a link of package bash (-> '../dotfiles/bash/.bashrc'); --defer keeps it, --override or --force replaces it"
+    _stow_refused "$text" work
+    _stow_refused "$text" --defer=bashrc --override=vim work
+    [[ "$output" == *"For a link of another package, see --defer and --override."* ]]
+}
+
+@test "integration: --defer comes before --override and --force" {
+    _package bash .bashrc
+    _package work .bashrc
+    _stow bash
+
+    _stow_predicted --override='.*' --defer='.*' work
+    [ "$(cat "$TARGET_DIR/.bashrc")" = bash ]
+    _stow_predicted --force --defer='\.bashrc' work
+    [ "$(cat "$TARGET_DIR/.bashrc")" = bash ]
+}
+
+@test "integration: --defer and --override decide between the packages of one run" {
+    local name
+    for name in a b c; do _package "$name" d/f "d/$name"; done
+    _stow_refused "map to '$TARGET_DIR/d/f' (--defer or --override decides between packages)" a b
+
+    _stow_predicted --defer=d/f a b c
+    [ "$(cat "$TARGET_DIR/d/f")" = a ]
+    for name in a b c; do [ "$(cat "$TARGET_DIR/d/$name")" = "$name" ]; done
+
+    _stow -D a b c
+    _stow_predicted --override=d/f a b c
+    [ "$(cat "$TARGET_DIR/d/f")" = c ]
+    for name in a b c; do [ "$(cat "$TARGET_DIR/d/$name")" = "$name" ]; done
+
+    # The packages take the link in turn again, with the same result.
+    local before
+    before="$(_snapshot)"
+    _stow_predicted --override=d/f a b c
+    [ "$(_snapshot)" = "$before" ]
+}
+
+@test "integration: a fold point splits before --defer or --override decides on a file" {
+    _package a d/f d/a
+    _package b d/f d/b
+
+    _stow a
+    [ -L "$TARGET_DIR/d" ]
+    _stow_predicted --override=d/f b
+    [ "$(cat "$TARGET_DIR/d/f" "$TARGET_DIR/d/a" "$TARGET_DIR/d/b")" = "b
+a
+b" ]
+
+    _stow -D a b
+    _stow a
+    [ -L "$TARGET_DIR/d" ]
+    _stow_predicted --defer=d/f b
+    [ "$(cat "$TARGET_DIR/d/f" "$TARGET_DIR/d/a" "$TARGET_DIR/d/b")" = "a
+a
+b" ]
+}
+
+@test "integration: a refused split stays a conflict with --defer and --override" {
+    _package a d/f
+    _package b d/f
+    ln -s f "$SOURCE_DIR/a/d/link"
+    _stow a
+
+    _stow_refused "is a fold point of another package" --override='.*' b
+    _stow_refused "is a fold point of another package" --defer='.*' b
+}
+
+@test "integration: --defer and --override decide between a file and a directory" {
+    _package file x
+    _package dir x/f
+
+    _stow dir
+    _stow_predicted --defer=x file
+    [ "$(cat "$TARGET_DIR/x/f")" = dir ]
+    _stow_predicted --override=x file
+    [ "$(cat "$TARGET_DIR/x")" = file ]
+    _stow_predicted --defer=x dir
+    [ "$(cat "$TARGET_DIR/x")" = file ]
+    _stow_predicted --override=x dir
+    [ "$(cat "$TARGET_DIR/x/f")" = dir ]
+
+    # The same in one run.
+    _stow -D dir
+    _stow_predicted --override=x dir file
+    [ "$(cat "$TARGET_DIR/x")" = file ]
+    _stow -D file
+    _stow_predicted --override=x file dir
+    [ "$(cat "$TARGET_DIR/x/f")" = dir ]
+}
+
+@test "integration: a path below or above a link of another package stays a conflict" {
+    _package a x
+    _package b x/f
+    _stow a
+    _stow_refused "'$TARGET_DIR/x' is not a directory" --no-folding --override='.*' b
+    _stow_refused "'$TARGET_DIR/x' is not a directory" --no-folding --defer='.*' b
+
+    _stow -D a
+    _stow_refused "below the path '$TARGET_DIR/x'" --no-folding --override='.*' a b
+    _stow_refused "holds other links of this run" --no-folding --override='.*' b a
+}
+
+@test "integration: --defer and --override leave a path that no package owns" {
+    _package a .rc
+    _package tools/vim .rc
+    local option
+    for option in --defer --override; do
+        rm -f "$TARGET_DIR/.rc"
+        echo "user" > "$TARGET_DIR/.rc"
+        _stow_refused "'$TARGET_DIR/.rc' already exists" "$option=.*" a
+
+        rm "$TARGET_DIR/.rc"
+        ln -s elsewhere "$TARGET_DIR/.rc"
+        _stow_refused "is a symlink to 'elsewhere' (use --force to replace it)" "$option=.*" a
+
+        # Nothing shows that the nested directory is a package.
+        ln -sfn ../dotfiles/tools/vim/.rc "$TARGET_DIR/.rc"
+        _stow_refused "is a symlink to '../dotfiles/tools/vim/.rc'" "$option=.*" a
+
+        # A hidden directory is no package either.
+        ln -sfn ../dotfiles/.git/.rc "$TARGET_DIR/.rc"
+        _stow_refused "is a symlink to '../dotfiles/.git/.rc'" "$option=.*" a
+    done
+
+    # The run names the package.
+    ln -sfn ../dotfiles/tools/vim/.rc "$TARGET_DIR/.rc"
+    _stow_predicted --override=.rc -S tools/vim a
+    [ "$(cat "$TARGET_DIR/.rc")" = a ]
+}
+
+@test "integration: --override does not replace a file that the run evicts" {
+    git -C "$SOURCE_DIR" init -q
+    _package a d/f
+    _package b d/state
+    git -C "$SOURCE_DIR" add -A
+    _stow a
+    echo "application" > "$TARGET_DIR/d/state"
+    echo "/a/d/state" > "$SOURCE_DIR/.gitignore"
+    GIT_FLAG=-g _stow_refused "'$SOURCE_DIR/b/d/state' map to '$TARGET_DIR/d/state'" --override='.*' a b
+}
+
+@test "integration: two true variants stay a conflict with --override" {
+    _package a 'rc##os.linux' 'rc##!no'
+    [ "$(uname -s)" = Linux ] || skip "needs Linux"
+    _stow_refused "map to '$TARGET_DIR/rc'" --override='.*' a
+    _package b rc
+    _stow b
+    _stow_refused "map to '$TARGET_DIR/rc'" --override='.*' a
+}
+
+@test "integration: --defer and --override match the translated name" {
+    _package a dot-bashrc
+    _package b 'dot-bashrc##!no'
+    _stow --dotfiles a
+    _stow_refused "is a link of package a" --dotfiles --override=dot- b
+    _stow_predicted --dotfiles --override='\.bashrc$' b
+    [ "$(cat "$TARGET_DIR/.bashrc")" = b ]
+    # The other package sees a link to a variant of its own name.
+    _stow_predicted --dotfiles --override='\.bashrc$' a
+    [ "$(cat "$TARGET_DIR/.bashrc")" = a ]
+}
+
+@test "integration: --defer and --override work below a symlink of the user" {
+    local place
+    _package a .config/app/rc
+    _package b .config/app/rc
+    for place in "$TARGET_DIR/cfg" "$TEST_DIR/elsewhere"; do
+        mkdir -p "$place"
+        ln -sfn "$place" "$TARGET_DIR/.config"
+        _stow --no-folding a
+        _stow_predicted --no-folding --defer=.config/app b
+        [ "$(cat "$place/app/rc")" = a ]
+        _stow_predicted --no-folding --override=.config/app b
+        [ "$(cat "$place/app/rc")" = b ]
+        [ -L "$TARGET_DIR/.config" ]
+        _stow -D b
+    done
+}
+
+@test "integration: --override follows a path that has two names" {
+    _package a .config/x
+    _package b cfg/x
+    mkdir "$TARGET_DIR/cfg"
+    # The file keeps the directory at the unstow.
+    echo "user" > "$TARGET_DIR/cfg/user"
+    ln -s cfg "$TARGET_DIR/.config"
+    _stow --no-folding b
+
+    # Package a takes the link of b, and b takes it back under its own name.
+    _stow_predicted --no-folding --override='.*' a b
+    [ "$(cat "$TARGET_DIR/cfg/x")" = b ]
+    # The unstow frees the path under the other name.
+    _stow_predicted --no-folding --defer='.*' -D b -S a
+    [ "$(cat "$TARGET_DIR/cfg/x")" = a ]
+    # A restow meets the link that the run made under the other name.
+    _stow -D --no-folding a
+    _stow_predicted --no-folding --defer='.*' -R b a
+    [[ "$output" == *"~ skip $TARGET_DIR/.config/x (deferred to package b)" ]]
+    [ "$(cat "$TARGET_DIR/cfg/x")" = b ]
+}
+
+@test "integration: --adopt and --override in one run" {
+    _package a rc
+    _package b rc
+    echo "user" > "$TARGET_DIR/rc"
+    run _stow --adopt --override=rc a b
+    echo "$output"
+    [ "$status" -eq 0 ]
+    [ "$(cat "$SOURCE_DIR/a/rc")" = user ]
+    [ "$(cat "$TARGET_DIR/rc")" = b ]
+}
+
+@test "integration: the next runs after an override" {
+    _package loser rc
+    _package winner rc
+    _stow loser
+    _stow --override=rc winner
+
+    _stow_predicted -R winner
+    [ "$(cat "$TARGET_DIR/rc")" = winner ]
+    _stow_refused "is a link of package winner" -R loser
+    _stow_predicted -R --defer=rc loser
+    [ "$output" = "+ restow loser (1 targets)
+~ skip $TARGET_DIR/rc (not a link of loser)
+~ skip $TARGET_DIR/rc (deferred to package winner)" ]
+    _stow_predicted -D loser
+    [[ "$output" == *"~ skip $TARGET_DIR/rc (not a link of loser)"* ]]
+    [ "$(cat "$TARGET_DIR/rc")" = winner ]
+    _stow_predicted -R --override=rc loser
+    [ "$(cat "$TARGET_DIR/rc")" = loser ]
+
+    # An unstow ignores the options and restores no link.
+    _stow_predicted -D --override=rc --defer=rc loser
+    [ ! -L "$TARGET_DIR/rc" ]
+}
+
+@test "integration: --override follows the run order" {
+    _package a rc
+    _package b rc
+    _stow_predicted -R a b --override=rc
+    [ "$(cat "$TARGET_DIR/rc")" = b ]
+    # A restow comes before a stow, so package a is last.
+    _stow_predicted --override=rc -S a -R b
+    [ "$(cat "$TARGET_DIR/rc")" = a ]
+}
+
+@test "integration: a conflict elsewhere cancels a planned override" {
+    _package a rc
+    _package b rc other
+    _stow a
+    echo "user" > "$TARGET_DIR/other"
+    _stow_refused "'$TARGET_DIR/other' already exists" --override=rc b
+}
+
+@test "integration: --override needs write permission in the directory of the link" {
+    _package a d/rc
+    _package b d/rc
+    _stow --no-folding a
+    chmod a-w "$TARGET_DIR/d"
+    [ ! -w "$TARGET_DIR/d" ] || skip "root can write to each directory"
+    run _stow --no-folding --override=d b
+    chmod u+w "$TARGET_DIR/d"
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"no permission to change the entries of '$TARGET_DIR/d'"* ]]
+    [ "$(cat "$TARGET_DIR/d/rc")" = a ]
+}
+
+@test "integration: a restow does not unfold a fold point that an override replaced" {
+    git -C "$SOURCE_DIR" init -q
+    _package a x
+    _package b x/f
+    _stow b
+    [ -L "$TARGET_DIR/x" ]
+    # The filter removes the only file of the folded directory.
+    echo "f" > "$SOURCE_DIR/.gitignore"
+    GIT_FLAG=-g _stow_predicted --override=x -R a b
+    [[ "$output" != *unfold* ]]
+    [ "$(cat "$TARGET_DIR/x")" = a ]
+    [ -f "$SOURCE_DIR/b/x/f" ]
+}

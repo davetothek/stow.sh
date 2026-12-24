@@ -30,6 +30,8 @@ Conflicts:
   -f, --force                 Overwrite conflicting files and symlinks
   --adopt                     Move existing target files into the package
   --evict / --no-evict        Move filtered files out of a stale fold (default) / keep it
+  --defer REGEX               Keep the link of another package (repeatable)
+  --override REGEX            Replace the link of another package (repeatable)
 
 Output:
   -v, --verbose               More detail (repeatable: -vvv)
@@ -46,6 +48,8 @@ Output:
   `-t ~` or `-t/path`.
 - `-i` and `-I` take one pattern each. Use the option again for each more
   pattern: `-i a -i b`.
+- `--defer` and `--override` also take one regex each. You can write the regex as
+  the next word or after `=`: `--defer=REGEX`.
 - A regex that is not correct is an error.
 
 ## Packages
@@ -99,9 +103,9 @@ stow.sh writes one line to stdout for each change.
 
 | Symbol | Meaning |
 |--------|---------|
-| `+` | stow.sh made a change: a link, an unfold, a move, an adopt or a forced replacement |
+| `+` | stow.sh made a change: a link, an unfold, a move, an adopt, an override or a forced replacement |
 | `-` | stow.sh removed a link |
-| `~` | stow.sh skipped a path: a condition is not true, or `-D` found no link of the package |
+| `~` | stow.sh skipped a path: a condition is not true, `--defer` kept the link of another package, or `-D` found no link of the package |
 | `?` | A dry run: stow.sh would make this change |
 
 `-n` prints all the changes with `?` and changes nothing. Log lines and error
@@ -115,10 +119,75 @@ run for conflicts. If it finds a conflict, it stops and changes nothing.
 | Conflict | What you can do |
 |----------|-----------------|
 | A file, or a symlink that stow.sh did not make, is at the link path | `--force` replaces it. `--adopt` moves the file into the package. |
-| Two sources go to one link path: two packages, or two `##` variants that are true at the same time | Remove one source, or change the conditions |
+| A link of a different package is at the link path | Use [`--defer` or `--override`](#defer-and-override). `--force` also replaces the link. |
+| Two packages of the run go to one link path | Use [`--defer` or `--override`](#defer-and-override), or remove one source |
+| Two `##` variants of one package are true at the same time | Change the conditions |
 | A different package folded the directory, and stow.sh cannot [split](folding.md#shared-directories) the fold point | Stow the two packages in one run |
 | A parent of the link path is a file | Remove or rename the file |
 | You cannot write to a directory | Change the permissions |
 | The link path is in the source directory or in a package | Use a different target directory |
 
 `--force` and `--adopt` never remove a real directory.
+
+## Defer and override
+
+Two packages can contain the same path. Usually, that is a conflict. These
+options tell stow.sh which package gets the path:
+
+- `--defer REGEX` keeps the link of the other package. stow.sh skips the path.
+- `--override REGEX` replaces the link of the other package.
+
+```
+$ stow.sh -t ~ -d ~/dotfiles bash
++ stow bash (1 targets)
++ ~/.bashrc -> dotfiles/bash/.bashrc
+$ stow.sh -t ~ -d ~/dotfiles --override='\.bashrc' work
++ stow work (2 targets)
++ override ~/.bashrc (link of package bash)
++ ~/.bashrc -> dotfiles/work/.bashrc
++ ~/.vimrc -> dotfiles/work/.vimrc
+$ stow.sh -t ~ -d ~/dotfiles -R --defer='\.bash' bash
++ restow bash (1 targets)
+~ skip ~/.bashrc (not a link of bash)
+~ skip ~/.bashrc (deferred to package work)
+```
+
+These rules apply to the regex:
+
+- It is a bash regex (POSIX extended).
+- stow.sh compares it with the link path below the target directory. An example
+  is `.config/app/rc`.
+- The link path has no `##` annotation. With `--dotfiles`, it has the name
+  `.bashrc`, not `dot-bashrc`.
+- The regex must match from the start of the link path. `--defer=bin` matches
+  `bin/tool` and `binary`, but not `usr/bin`.
+- If the two options match a path, `--defer` applies.
+- The two options apply before `--force`.
+
+The two options also apply to packages in one run. With `--defer`, the first
+package keeps the path. With `--override`, the last package gets the path.
+stow.sh does the restow actions before the stow actions.
+
+If the other package folded the directory, stow.sh
+[splits](folding.md#shared-directories) the fold point first. Then the options
+apply to each file that the two packages contain.
+
+The two options do not change these paths. They stay conflicts:
+
+- a file, a directory or a symlink of yours
+- a fold point that stow.sh cannot split
+- a path below a file link of another package
+- a path that has links of other packages below it
+- two `##` variants of one package that are true at the same time
+
+stow.sh must know that the link belongs to a package. It knows this for each
+package in the run and for each package at the top level of the source directory.
+A hidden directory, or a package at a deeper level, must be in the run.
+
+stow.sh does not record the options. Thus these results apply to the next runs:
+
+- `-R` of the package that lost the path is a conflict. Give one of the options
+  again.
+- `-R` of the package that has the path needs no option.
+- `-D` of the package that has the path removes the link. It does not put back
+  the link of the other package. Stow the other package again to get its link.

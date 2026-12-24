@@ -38,6 +38,10 @@ _stow_sh_target=""
 _stow_sh_source=""
 declare -a _stow_sh_ignore=()
 declare -a _stow_sh_ignore_glob=()
+# Regexes of --defer and --override. __precedence (stow.sh) matches them against
+# the link path relative to the target directory.
+declare -ga _stow_sh_defer=()
+declare -ga _stow_sh_override=()
 declare -a _stow_sh_stow_packages=()
 declare -a _stow_sh_unstow_targets=()
 declare -a _stow_sh_restow_targets=()
@@ -170,6 +174,12 @@ Conflict handling:
   --evict                   Move filtered files out of a stale fold point
                             and into the target (default)
   --no-evict                Keep a stale fold point in place and warn
+      --defer REGEX         Skip a path that another package links, if the
+                            regex matches the start of the path
+      --override REGEX      Replace the link of another package, if the
+                            regex matches the start of the path
+                            (--defer is examined first; repeat an option
+                            for more patterns)
 
 Output:
   -v, --verbose             Show more detail (repeat for more: -vvv)
@@ -470,6 +480,26 @@ stow_sh::parse_args() {
                 _stow_sh_evict=false
                 flag_seen['no-evict']=1
                 stow_sh::log debug 2 "Disabled evict mode"
+                shift
+                ;;
+            --defer)
+                stow_sh::__require_value "$1" "${2:-}"
+                stow_sh::__add_regex defer _stow_sh_defer "$2" anchored
+                shift 2
+                ;;
+            --defer=*)
+                stow_sh::__require_value --defer "${1#*=}"
+                stow_sh::__add_regex defer _stow_sh_defer "${1#*=}" anchored
+                shift
+                ;;
+            --override)
+                stow_sh::__require_value "$1" "${2:-}"
+                stow_sh::__add_regex override _stow_sh_override "$2" anchored
+                shift 2
+                ;;
+            --override=*)
+                stow_sh::__require_value --override "${1#*=}"
+                stow_sh::__add_regex override _stow_sh_override "${1#*=}" anchored
                 shift
                 ;;
             --dotfiles)

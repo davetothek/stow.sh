@@ -1390,3 +1390,120 @@ teardown() {
     [ -L "$TARGET_DIR/app" ]
     [ -f "$PKG_DIR/app/tracked" ]
 }
+
+# =============================================================================
+# --defer and --override
+# =============================================================================
+
+# Make package "other" beside the package of the test. Both have bin/tool.
+_two_packages() {
+    _stow_sh_source="$TEST_DIR/source"
+    OTHER_DIR="$_stow_sh_source/other"
+    LINK="$TARGET_DIR/bin/tool"
+    mkdir -p "$OTHER_DIR/bin" "$PKG_DIR/bin"
+    echo "other" > "$OTHER_DIR/bin/tool"
+    echo "mine" > "$PKG_DIR/bin/tool"
+}
+
+@test "__precedence: --defer decides before --override" {
+    _two_packages
+    _stow_sh_defer=('^(bin)')
+    _stow_sh_override=('^(bin)')
+    stow_sh::__precedence "$PKG_DIR/bin/tool" "$LINK" "$OTHER_DIR/bin/tool" "$PKG_DIR" "$TARGET_DIR"
+    [ "$_stow_sh_precedence" = defer ]
+    [ "$_stow_sh_owner_label" = other ]
+
+    _stow_sh_defer=('^(tool)')
+    stow_sh::__precedence "$PKG_DIR/bin/tool" "$LINK" "$OTHER_DIR/bin/tool" "$PKG_DIR" "$TARGET_DIR"
+    [ "$_stow_sh_precedence" = override ]
+}
+
+@test "__precedence: a regex matches from the start of the link path only" {
+    _two_packages
+    _stow_sh_override=('^(tool)')
+    run stow_sh::__precedence "$PKG_DIR/bin/tool" "$LINK" "$OTHER_DIR/bin/tool" "$PKG_DIR" "$TARGET_DIR"
+    [ "$status" -eq 1 ]
+    _stow_sh_override=('^(bi)')
+    run stow_sh::__precedence "$PKG_DIR/bin/tool" "$LINK" "$OTHER_DIR/bin/tool" "$PKG_DIR" "$TARGET_DIR"
+    [ "$status" -eq 0 ]
+}
+
+@test "__precedence: no decision without a regex, for two directories, or in one package" {
+    _two_packages
+    run stow_sh::__precedence "$PKG_DIR/bin/tool" "$LINK" "$OTHER_DIR/bin/tool" "$PKG_DIR" "$TARGET_DIR"
+    [ "$status" -eq 1 ]
+
+    _stow_sh_override=('^(.*)')
+    run stow_sh::__precedence "$PKG_DIR/bin" "$TARGET_DIR/bin" "$OTHER_DIR/bin" "$PKG_DIR" "$TARGET_DIR"
+    [ "$status" -eq 1 ]
+    run stow_sh::__precedence "$PKG_DIR/bin/tool" "$LINK" "$PKG_DIR/bin/tool##os.linux" "$PKG_DIR" "$TARGET_DIR"
+    [ "$status" -eq 1 ]
+    run stow_sh::__precedence "$PKG_DIR/bin/tool" "$LINK" "" "$PKG_DIR" "$TARGET_DIR"
+    [ "$status" -eq 1 ]
+}
+
+@test "__find_link_owner: a nested directory is a package only if the run names it" {
+    _two_packages
+    mkdir -p "$_stow_sh_source/tools/vim"
+    echo "x" > "$_stow_sh_source/tools/vim/rc"
+    run stow_sh::__find_link_owner "$_stow_sh_source/tools/vim/rc" "$TARGET_DIR/rc" "$TARGET_DIR"
+    [ "$status" -eq 1 ]
+
+    _stow_sh_run_packages=("$_stow_sh_source/tools/vim")
+    stow_sh::__find_link_owner "$_stow_sh_source/tools/vim/rc" "$TARGET_DIR/rc" "$TARGET_DIR"
+    [ "$_stow_sh_link_owner" = "$_stow_sh_source/tools/vim" ]
+    [ "$_stow_sh_owner_label" = tools/vim ]
+}
+
+@test "__check_claims: the return code gives the decision between two packages" {
+    _two_packages
+    local -a args=("$PKG_DIR/bin/tool" "$LINK" "$TARGET_DIR" "$PKG_DIR" "$LINK")
+    stow_sh::__claim "$OTHER_DIR/bin/tool" "$LINK" "$LINK" "$TARGET_DIR"
+
+    run stow_sh::__check_claims "${args[@]}"
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"map to '$LINK' (--defer or --override decides between packages)"* ]]
+
+    _stow_sh_override=('^(bin)')
+    run stow_sh::__check_claims "${args[@]}"
+    [ "$status" -eq 3 ]
+    _stow_sh_defer=('^(bin)')
+    run stow_sh::__check_claims "${args[@]}"
+    [ "$status" -eq 2 ]
+    [ "$output" = "~ skip $LINK (deferred to package other)" ]
+}
+
+@test "__check_claims: a symlink to the claimed file has nothing to replace" {
+    _two_packages
+    _stow_sh_override=('^(.*)')
+    ln -sf ../../other/bin/tool "$PKG_DIR/bin/tool"
+    stow_sh::__claim "$OTHER_DIR/bin/tool" "$LINK" "$LINK" "$TARGET_DIR"
+    run stow_sh::__check_claims "$PKG_DIR/bin/tool" "$LINK" "$TARGET_DIR" "$PKG_DIR" "$LINK"
+    [ "$status" -eq 2 ]
+}
+
+@test "__check_claims: an eviction destination does not give way" {
+    _two_packages
+    _stow_sh_override=('^(.*)')
+    stow_sh::__claim "$OTHER_DIR/bin/tool" "$LINK" "$LINK" "$TARGET_DIR"
+    _stow_sh_claim_moves["$LINK"]=1
+
+    run stow_sh::__check_claims "$PKG_DIR/bin/tool" "$LINK" "$TARGET_DIR" "$PKG_DIR" "$LINK"
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"Conflict: both"* ]]
+    [[ "$output" != *"--override decides"* ]]
+}
+
+@test "__split_fold: --defer and --override do not apply to the links that it restores" {
+    _two_packages
+    _stow_sh_no_folding=true
+    _stow_sh_override=('^(.*)')
+    ln -s ../source/other/bin "$TARGET_DIR/bin"
+    # Another path of the split has a claim of the package of the test.
+    stow_sh::__claim "$PKG_DIR/bin/tool" "$LINK" "$LINK" "$TARGET_DIR"
+
+    run stow_sh::__split_fold "$TARGET_DIR/bin" "$TARGET_DIR/bin/x" "$TARGET_DIR"
+    echo "$output"
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"Conflict: both"* ]]
+}
