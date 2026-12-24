@@ -14,5 +14,5 @@ stow_sh::condition::wsl() {
     if [[ ! -f /proc/version ]]; then
         return 1
     fi
-    grep -qi 'microsoft\|wsl' /proc/version 2> /dev/null
+    grep -qiE 'microsoft|wsl' /proc/version 2> /dev/null
 }

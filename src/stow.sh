@@ -337,16 +337,17 @@ stow_sh::__readlink_cached() {
     if [[ -n "${_stow_sh_readlink_cache[$p]+x}" ]]; then
         _stow_sh_readlink="${_stow_sh_readlink_cache[$p]}"
     else
-        # A command substitution would drop a newline at the end of the content.
-        IFS= read -r -d '' _stow_sh_readlink < <(readlink -z -- "$p") || true
+        stow_sh::__read_link "$p"
+        # shellcheck disable=SC2154  # set by __read_link (path.sh)
+        _stow_sh_readlink="$_stow_sh_link_text"
         _stow_sh_readlink_cache["$p"]="$_stow_sh_readlink"
     fi
 }
 
 # Read the link of each target into the cache with one process, not with one
-# process for each link. If the output does not match the list, for example
-# because a link vanished, the cache stays as it is and __readlink_cached reads
-# each link on its own.
+# process for each link. If the readlink of the platform cannot do that, or a link
+# vanished, the cache stays as it is and __readlink_cached reads each link on its
+# own.
 #
 # Usage: stow_sh::__prime_readlink_cache target_dir target1 target2 ...
 stow_sh::__prime_readlink_cache() {
@@ -364,8 +365,16 @@ stow_sh::__prime_readlink_cache() {
     done
     [[ ${#links[@]} -gt 0 ]] || return 0
 
-    mapfile -d '' -t contents < <(printf '%s\0' "${links[@]}" | xargs -0 readlink -z --)
-    [[ ${#contents[@]} -eq ${#links[@]} ]] || return 0
+    stow_sh::__is_portable && return 0
+    # The number of records shows if the output is complete. GNU readlink ends
+    # each with NUL. BSD readlink has no -z and ends each with a newline, so a
+    # newline in the content of a link gives too many records. The empty record
+    # shows there that no link failed. BusyBox readlink takes one link only.
+    mapfile -d '' -t contents < <(printf '%s\0' "${links[@]}" | xargs -0 readlink -z -- 2> /dev/null)
+    if [[ ${#contents[@]} -ne ${#links[@]} ]]; then
+        mapfile -t contents < <(printf '%s\0' "${links[@]}" | xargs -0 readlink -- 2> /dev/null && printf '\n')
+        [[ ${#contents[@]} -eq $((${#links[@]} + 1)) && -z "${contents[-1]}" ]] || return 0
+    fi
 
     local i
     for i in "${!links[@]}"; do
@@ -426,6 +435,36 @@ stow_sh::__delete_link() {
     # Single quotes: unset expands the subscript itself. In double quotes it
     # expands twice, and a path with $(...) runs as a command.
     unset '_stow_sh_readlink_cache[$link_path]' '_stow_sh_foreign_dirs[$link_path]'
+}
+
+# Create a symlink at a path that holds nothing. An existing path is an error.
+#
+# -n keeps ln from following a symlink to a directory. The check covers a real
+# directory, where ln would create the link inside it. No option for that exists
+# on each platform.
+#
+# Usage: stow_sh::__make_link content link_path
+# Returns: 0 on success, 1 if the path is a directory, or the status of ln
+stow_sh::__make_link() {
+    if [[ -d "$2" && ! -L "$2" ]]; then
+        stow_sh::log error "Refusing to create a link in the directory '$2'"
+        return 1
+    fi
+    ln -sn -- "$1" "$2"
+}
+
+# Move a file or a directory to a path. A file there is replaced. A directory
+# there, also through a symlink, is an error, because mv would move the entry
+# into it. No option against that exists on each platform.
+#
+# Usage: stow_sh::__move source_path dest_path
+# Returns: 0 on success, 1 if the path is a directory, or the status of mv
+stow_sh::__move() {
+    if [[ -d "$2" ]]; then
+        stow_sh::log error "Refusing to move '$1' into the directory '$2'"
+        return 1
+    fi
+    mv -- "$1" "$2"
 }
 
 # Replace a directory symlink with an empty real directory.
@@ -1280,7 +1319,7 @@ stow_sh::__unfold_stale_walk() {
                 "link $dest -> $_stow_sh_rel" \
                 "Linking tracked symlink: '$dest' -> '$entry'" \
                 "+" "$dest -> $_stow_sh_rel" \
-                ln -sT "$_stow_sh_rel" "$dest" || rc=$?
+                stow_sh::__make_link "$_stow_sh_rel" "$dest" || rc=$?
             [[ $rc -eq 1 ]] && had_error=true
             continue
         fi
@@ -1313,7 +1352,7 @@ stow_sh::__unfold_stale_walk() {
             "evict $entry -> $dest" \
             "Evicting: '$entry' -> '$dest'" \
             "+" "evict $entry -> $dest" \
-            mv -T "$entry" "$dest" || rc=$?
+            stow_sh::__move "$entry" "$dest" || rc=$?
         [[ $rc -eq 1 ]] && had_error=true
         # A move that fails halfway can change the package too.
         [[ $rc -ne 2 ]] && _stow_sh_pkg_mutated=true
@@ -1440,6 +1479,8 @@ stow_sh::__load_outer_packages() {
     [[ "$_stow_sh_outer_loaded" == false ]] || return 0
     _stow_sh_outer_loaded=true
 
+    # A caller of __is_in_source reads its own canonical path after the call.
+    local _stow_sh_canonical
     # shellcheck disable=SC2154  # set by setup_paths (args.sh)
     local -a candidates=("${_stow_sh_run_packages[@]}")
     local entry
@@ -1450,11 +1491,14 @@ stow_sh::__load_outer_packages() {
     done
     [[ ${#candidates[@]} -gt 0 ]] || return 0
 
-    while IFS= read -r -d '' entry; do
+    for entry in "${candidates[@]}"; do
+        stow_sh::__canonical_path "$entry"
+        entry="$_stow_sh_canonical"
+        [[ -n "$entry" ]] || continue
         stow_sh::__is_within "$entry" "$_stow_sh_source" && continue
         stow_sh::__is_within "$1" "$entry" && continue
         _stow_sh_outer_packages+=("$entry")
-    done < <(readlink -z -f -- "${candidates[@]}")
+    done
 }
 
 # Check if a path lies in the stow source directory, or in a package of it that
@@ -1775,7 +1819,7 @@ stow_sh::__clear_real_path() {
             "adopt $link_path" \
             "Adopting: '$link_path' -> '$source_path'" \
             "+" "adopt $link_path -> $source_path" \
-            mv -T "$link_path" "$source_path" || rc=$?
+            stow_sh::__move "$link_path" "$source_path" || rc=$?
         # A move that fails halfway can change the package too.
         [[ $rc -ne 2 ]] && _stow_sh_pkg_mutated=true
         return "$rc"
@@ -1962,7 +2006,7 @@ stow_sh::__create_link() {
         "link $link_path -> $rel_source" \
         "Linking: '$link_path' -> '$rel_source'" \
         "+" "$link_path -> $rel_source" \
-        ln -sT "$rel_source" "$link_path" || rc=$?
+        stow_sh::__make_link "$rel_source" "$link_path" || rc=$?
     [[ $rc -eq 1 ]] && return 1
     [[ $rc -eq 0 ]] && unset '_stow_sh_readlink_cache[$link_path]'
     return 0

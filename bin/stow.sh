@@ -12,6 +12,14 @@
 
 set -euo pipefail
 
-STOW_ROOT="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)"
+# Follow the symlinks to this file one by one, because not each readlink has -f.
+script="${BASH_SOURCE[0]}"
+[[ "$script" == /* ]] || script="$PWD/$script"
+while [[ -L "$script" ]]; do
+    link="$(readlink "$script")"
+    [[ "$link" == /* ]] || link="${script%/*}/$link"
+    script="$link"
+done
+STOW_ROOT="$(cd -P "${script%/*}/.." && pwd)"
 
 exec "${STOW_ROOT}/src/main.sh" "$@"

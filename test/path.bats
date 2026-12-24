@@ -193,3 +193,140 @@ assert_rel() {
     rm "$dir/new"
     stow_sh::__is_dir_empty "$dir"
 }
+
+# --- __canonical_path ---
+
+# Make a tree with links of each kind, and enter it. ROOT is its canonical path.
+canonical_tree() {
+    mkdir -p "$DIR/a/b/c" "$DIR/s p" "$DIR/"$'end\n'
+    cd "$DIR"
+    ROOT="$(pwd -P)"
+    touch f a/f $'end\n/f\n'
+    ln -s a la
+    ln -s la chain
+    ln -s ../a/b a/up
+    ln -s "$ROOT/a/b" abs
+    ln -s 's p' space
+    ln -s $'end\n' newline
+    ln -s missing dangling
+    ln -s missing/x broken
+    ln -s loop loop
+    ln -s l2 l1
+    ln -s l1 l2
+    ln -s f lf
+}
+
+# Helper: assert the canonical path in one mode. A "@" at the start of the
+# expected path stands for ROOT.
+assert_canonical() {
+    local mode="$1" path="$2" expected="$3"
+    [[ "$expected" != @* ]] || expected="$ROOT${expected#@}"
+    stow_sh::__canonical_path "$path" "$mode"
+    [[ "$_stow_sh_canonical" == "$expected" ]] && return 0
+    printf '%s %q: got %q, expected %q\n' "$mode" "$path" "$_stow_sh_canonical" "$expected"
+    return 1
+}
+
+@test "__canonical_path resolves symlinks, and only the last component can be missing" {
+    canonical_tree
+    stow_sh::__canonical_path "$ROOT/la/f"
+    [ "$_stow_sh_canonical" = "$ROOT/a/f" ]
+
+    assert_canonical parents / /
+    assert_canonical parents //.. /
+    assert_canonical parents . @
+    assert_canonical parents "$ROOT/chain/b" @/a/b
+    assert_canonical parents "$ROOT//la/.//b/" @/a/b
+    # ".." applies to the directory that the link leads to
+    assert_canonical parents a/up/../f @/a/f
+    assert_canonical parents abs/.. @/a
+    assert_canonical parents 'space/x y' '@/s p/x y'
+    assert_canonical parents newline $'@/end\n'
+    assert_canonical parents newline/$'f\n' $'@/end\n/f\n'
+    assert_canonical parents dangling @/missing
+    assert_canonical parents missing/ @/missing
+
+    local path
+    for path in "" missing/x missing/. broken f/ f/x lf/ f/.. loop loop/x l1; do
+        assert_canonical parents "$path" ""
+    done
+}
+
+@test "__canonical_path missing resolves symlinks and accepts missing components" {
+    canonical_tree
+    assert_canonical missing chain/x/y/../z @/a/x/z
+    assert_canonical missing broken/deep @/missing/x/deep
+    assert_canonical missing dangling/../f @/f
+    assert_canonical missing f/x @/f/x
+    assert_canonical missing loop/x @/loop/x
+    assert_canonical missing newline/$'x\n' $'@/end\n/x\n'
+    assert_canonical missing /none/../.. /
+}
+
+@test "__canonical_path lexical keeps symlinks and does not read the disk" {
+    canonical_tree
+    readlink() { return 1; }
+    assert_canonical lexical chain/../f @/f
+    assert_canonical lexical a/up/.. @/a
+    assert_canonical lexical "$ROOT/./loop//x/" @/loop/x
+    assert_canonical lexical newline/$'x\n' $'@/newline/x\n'
+    assert_canonical lexical /../a/. /a
+}
+
+@test "__canonical_path starts at the physical working directory" {
+    canonical_tree
+    cd "$ROOT/abs"
+    assert_canonical parents ../f @/a/f
+    assert_canonical lexical ../f @/a/f
+}
+
+@test "__canonical_path agrees with GNU readlink and realpath" {
+    realpath -z -ms / > /dev/null 2>&1 && readlink -z -f / > /dev/null 2>&1 \
+        || skip "needs GNU realpath and readlink"
+    canonical_tree
+    local first second tail path
+    for first in "$ROOT/chain" abs a/up newline dangling broken loop f missing .; do
+        for second in "" b/. .. f; do
+            for tail in "" /; do
+                path="$first/$second$tail"
+                IFS= read -r -d '' expected < <(readlink -z -f -- "$path") || expected=""
+                assert_canonical parents "$path" "$expected"
+                IFS= read -r -d '' expected < <(realpath -z -m -- "$path")
+                assert_canonical missing "$path" "$expected"
+                IFS= read -r -d '' expected < <(realpath -z -ms -- "$path")
+                assert_canonical lexical "$path" "$expected"
+            done
+        done
+    done
+}
+
+@test "__canonical_path follows a chain of 40 links and no more" {
+    local i
+    cd "$DIR"
+    touch 0
+    for i in {1..41}; do ln -s "$((i - 1))" "$i"; done
+    ROOT="$(pwd -P)"
+    assert_canonical parents 40 @/0
+    assert_canonical parents 41 ""
+}
+
+@test "__canonical_path runs no process for an absolute path without a symlink" {
+    canonical_tree
+    PATH="$DIR/none" assert_canonical parents "$ROOT/a/b/c" @/a/b/c
+}
+
+# --- __read_link ---
+
+@test "__read_link keeps each byte of the content" {
+    ln -s $'a b\n' "$DIR/newline"
+    stow_sh::__read_link "$DIR/newline"
+    [ "$_stow_sh_link_text" = $'a b\n' ]
+
+    ln -s -- '-n $(x)' "$DIR/dash"
+    stow_sh::__read_link "$DIR/dash"
+    [ "$_stow_sh_link_text" = '-n $(x)' ]
+
+    touch "$DIR/file"
+    stow_sh::__read_link "$DIR/file"
+    [ -z "$_stow_sh_link_text" ]
+}

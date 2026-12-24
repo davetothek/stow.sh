@@ -1509,3 +1509,152 @@ _two_packages() {
     [ "$status" -eq 1 ]
     [[ "$output" == *"Conflict: both"* ]]
 }
+
+# =============================================================================
+# Portable tools
+# =============================================================================
+
+@test "__make_link creates a link and never follows what is at the path" {
+    mkdir "$TARGET_DIR/dir"
+    ln -s dir "$TARGET_DIR/to-dir"
+    touch "$TARGET_DIR/file"
+
+    stow_sh::__make_link "-x y" "$TARGET_DIR/new"
+    [ "$(readlink "$TARGET_DIR/new")" = "-x y" ]
+
+    local path
+    for path in dir to-dir file new; do
+        run stow_sh::__make_link content "$TARGET_DIR/$path"
+        [ "$status" -ne 0 ]
+    done
+    [ -z "$(ls -A "$TARGET_DIR/dir")" ]
+    [ "$(readlink "$TARGET_DIR/to-dir")" = dir ]
+    [ "$(readlink "$TARGET_DIR/new")" = "-x y" ]
+    [ ! -L "$TARGET_DIR/file" ]
+}
+
+@test "__move replaces a file and never moves into a directory" {
+    mkdir "$TARGET_DIR/dir" "$TARGET_DIR/from"
+    ln -s dir "$TARGET_DIR/to-dir"
+    ln -s nowhere "$TARGET_DIR/dangling"
+    echo "a" > "$TARGET_DIR/a"
+    echo "b" > "$TARGET_DIR/b"
+
+    local source dest
+    for source in a from; do
+        for dest in dir to-dir; do
+            run stow_sh::__move "$TARGET_DIR/$source" "$TARGET_DIR/$dest"
+            [ "$status" -eq 1 ]
+            [[ "$output" == *"Refusing to move '$TARGET_DIR/$source' into the directory '$TARGET_DIR/$dest'"* ]]
+            [ -e "$TARGET_DIR/$source" ]
+        done
+    done
+    [ -z "$(ls -A "$TARGET_DIR/dir")" ]
+    [ -L "$TARGET_DIR/to-dir" ]
+
+    stow_sh::__move "$TARGET_DIR/a" "$TARGET_DIR/b"
+    [ "$(cat "$TARGET_DIR/b")" = "a" ]
+    stow_sh::__move "$TARGET_DIR/b" "$TARGET_DIR/dangling"
+    [ "$(cat "$TARGET_DIR/dangling")" = "a" ]
+    [ ! -L "$TARGET_DIR/dangling" ]
+    stow_sh::__move "$TARGET_DIR/from" "$TARGET_DIR/moved"
+    [ -d "$TARGET_DIR/moved" ]
+}
+
+@test "--adopt refuses a package symlink to a directory in the pre-flight" {
+    mkdir -p "$PKG_DIR/app/real" "$TARGET_DIR/app"
+    echo "x" > "$PKG_DIR/app/real/x"
+    ln -s real "$PKG_DIR/app/link"
+    echo "user" > "$TARGET_DIR/app/link"
+    _stow_sh_adopt=true
+    local _stow_sh_dry_run
+    for _stow_sh_dry_run in true false; do
+        run stow_sh::stow_package "$PKG_DIR" "$TARGET_DIR" "app"
+        [ "$status" -eq 1 ]
+        [[ "$output" == *"cannot adopt '$TARGET_DIR/app/link'"* ]]
+        [ "$(cat "$TARGET_DIR/app/link")" = "user" ]
+        [ "$(ls -A "$PKG_DIR/app/real")" = "x" ]
+    done
+}
+
+@test "an eviction refuses a directory that appears at the destination" {
+    local source="$PKG_DIR/app" dest="$TARGET_DIR/app"
+    mkdir -p "$source/state" "$dest/real"
+    echo "s" > "$source/state/s"
+    echo "f" > "$source/file"
+    ln -s real "$dest/file"
+    mkdir "$dest/state"
+
+    run stow_sh::__unfold_stale_walk "$source" "$dest" "" "$TARGET_DIR" "$dest"
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"Refusing to evict '$source/state': '$dest/state' already exists"* ]]
+    [[ "$output" == *"Refusing to evict '$source/file': '$dest/file' already exists"* ]]
+    [ -f "$source/state/s" ]
+    [ -f "$source/file" ]
+    [ -z "$(ls -A "$dest/state" "$dest/real" | grep -v ':$')" ]
+}
+
+# Put a readlink without -z before the real one on PATH. Each call adds a line to
+# $TEST_DIR/calls.
+#
+# Usage: _fake_readlink many|one
+#   many — takes several files and ends each record with a newline, as on BSD
+#   one — takes one file only, as in BusyBox
+_fake_readlink() {
+    local real
+    real="$(PATH="$REAL_PATH" command -v readlink)"
+    cat > "$TEST_DIR/bin/readlink" << EOF
+#!/bin/sh
+echo call >> "$TEST_DIR/calls"
+newline=yes
+case "\$1" in
+    -z) exit 1 ;;
+    -n) newline=no && shift ;;
+esac
+[ "\$1" != -- ] || shift
+[ $1 = many ] || [ \$# -eq 1 ] || exit 1
+for path; do
+    "$real" -n -- "\$path" || exit 1
+    [ \$newline = no ] || echo
+done
+EOF
+    chmod +x "$TEST_DIR/bin/readlink"
+}
+
+@test "the link cache is right with each kind of readlink" {
+    local kind name REAL_PATH="$PATH"
+    local -a names=(a "b c" -d $'e\n')
+    mkdir "$TEST_DIR/bin"
+    for name in "${names[@]}"; do ln -s "to/$name" "$TARGET_DIR/$name"; done
+
+    # Some builds of BusyBox run their own readlink from xargs, whatever PATH holds.
+    _fake_readlink one
+    printf 'x\0' | PATH="$TEST_DIR/bin:$PATH" xargs -0 readlink -z > /dev/null 2>&1 || true
+    [ -s "$TEST_DIR/calls" ] || skip "needs an xargs that finds readlink on PATH"
+    rm "$TEST_DIR/calls"
+
+    for kind in native many one portable; do
+        rm -f "$TEST_DIR/bin/readlink"
+        unset STOW_SH_PORTABLE
+        case "$kind" in
+            many | one) _fake_readlink "$kind" ;;
+            portable) export STOW_SH_PORTABLE=1 ;;
+        esac
+
+        # With several files for each process, only the content with a newline
+        # needs a process of its own.
+        _stow_sh_readlink_cache=()
+        PATH="$TEST_DIR/bin:$REAL_PATH"
+        stow_sh::__prime_readlink_cache "$TARGET_DIR" "${names[@]:0:3}"
+        [[ "$kind" != many ]] || [ "${#_stow_sh_readlink_cache[@]}" -eq 3 ]
+        stow_sh::__prime_readlink_cache "$TARGET_DIR" "${names[@]}"
+        for name in "${names[@]}"; do
+            stow_sh::__readlink_cached "$TARGET_DIR/$name"
+            [ "$_stow_sh_readlink" = "to/$name" ]
+        done
+        PATH="$REAL_PATH"
+    done
+    # many: two attempts for three links, two for the last one, and one alone.
+    # one: two attempts each time, and four links alone.
+    [ "$(grep -c call "$TEST_DIR/calls")" -eq 13 ]
+}

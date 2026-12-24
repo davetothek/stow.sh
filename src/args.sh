@@ -316,8 +316,21 @@ stow_sh::__in_git_work_tree() {
 # text computed from a symlinked path resolves to the wrong place.
 stow_sh::__resolve_source() {
     [[ -n "$_stow_sh_source" ]] && return 0
-    # A command substitution would drop a newline at the end of the path.
-    IFS= read -r -d '' _stow_sh_source < <(realpath -z -- "${_stow_sh_dir:-.}")
+    stow_sh::__resolve_dir "${_stow_sh_dir:-.}"
+    # shellcheck disable=SC2154  # set by __resolve_dir
+    _stow_sh_source="$_stow_sh_canonical"
+}
+
+# Resolve the source or the target directory, or exit with an error. The directory
+# itself can be missing. The directories above it must exist.
+#
+# Usage: stow_sh::__resolve_dir path
+# Sets: _stow_sh_canonical
+stow_sh::__resolve_dir() {
+    stow_sh::__canonical_path "$1"
+    [[ -z "$_stow_sh_canonical" ]] || return 0
+    stow_sh::log error "Cannot resolve the directory '$1'"
+    exit 1
 }
 
 # Find the directories that are packages when the command line names none: the
@@ -326,9 +339,13 @@ stow_sh::__resolve_source() {
 # Usage: stow_sh::__discover_packages dir
 # Sets: _stow_sh_discovered — directory names, empty if there are none
 stow_sh::__discover_packages() {
-    local name
+    local entry name
     _stow_sh_discovered=()
-    while IFS= read -r -d '' name; do
+    stow_sh::__list_dir "$1"
+    # shellcheck disable=SC2154  # set by __list_dir (path.sh)
+    for entry in "${_stow_sh_entries[@]}"; do
+        [[ -d "$entry" && ! -L "$entry" ]] || continue
+        name="${entry##*/}"
         [[ "$name" == .* ]] && continue
         # Under --dotfiles, a dot- directory is hidden content (→ .name),
         # not a package. Skip it so a repo of only dotfiles self-stows.
@@ -336,7 +353,7 @@ stow_sh::__discover_packages() {
             continue
         fi
         _stow_sh_discovered+=("$name")
-    done < <(find "$1" -mindepth 1 -maxdepth 1 -type d -printf '%f\0')
+    done
 }
 
 # Parse command-line arguments into module state.
@@ -630,7 +647,8 @@ stow_sh::setup_paths() {
     stow_sh::__resolve_source
 
     if [[ -n "$_stow_sh_target" ]]; then
-        IFS= read -r -d '' _stow_sh_target < <(realpath -z -- "$_stow_sh_target")
+        stow_sh::__resolve_dir "$_stow_sh_target"
+        _stow_sh_target="$_stow_sh_canonical"
     else
         stow_sh::__parent_of "$_stow_sh_source"
         # shellcheck disable=SC2154  # set by __parent_of (path.sh)

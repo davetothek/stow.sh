@@ -255,9 +255,13 @@ stow_sh::__targets_into() {
         if [[ ${#_resolve_list[@]} -gt 0 ]] && ! stow_sh::is_folding_disabled; then
             stow_sh::log debug 2 "Resolving fold targets..."
             stow_sh::__find_shared_dirs "$pkg_dir" "${_resolve_list[@]}"
-            local -a _folded_list=()
-            stow_sh::__read_paths _folded_list stow_sh::fold_targets "${_stow_sh_barrier_flags[@]}" \
-                "${_stow_sh_shared_dirs[@]/#/--barrier=}" "$pkg_dir" -- "${_resolve_list[@]}" || return 1
+            local -a _folded_list=() _fold_flags=("${_stow_sh_barrier_flags[@]}")
+            local _shared_dir
+            for _shared_dir in "${_stow_sh_shared_dirs[@]}"; do
+                _fold_flags+=("--barrier=$_shared_dir")
+            done
+            stow_sh::__read_paths _folded_list stow_sh::fold_targets "${_fold_flags[@]}" \
+                "$pkg_dir" -- "${_resolve_list[@]}" || return 1
             stow_sh::__new_result "$key"
             local -n _targets_new="$_stow_sh_result_name"
             _targets_new=("${_folded_list[@]}")

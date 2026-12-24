@@ -692,3 +692,38 @@ ops() {
     [ "$status" -eq 1 ]
     [[ "$output" == *"Target directory"* ]]
 }
+
+@test "discovery: packages are the visible directories, in sorted order" {
+    local dir="$BATS_TEST_TMPDIR/s"
+    mkdir -p "$dir/b" "$dir/a c" "$dir/-d" "$dir/"$'n\nl\n' "$dir/.hidden" "$dir/dot-x" "$dir/b/nested"
+    touch "$dir/file"
+    ln -s b "$dir/link"
+
+    stow_sh::__discover_packages "$dir"
+    [ "${#_stow_sh_discovered[@]}" -eq 5 ]
+    [[ " ${_stow_sh_discovered[*]} " == *" -d "* ]]
+    [[ " ${_stow_sh_discovered[*]} " == *" a c b "* ]]
+    [[ " ${_stow_sh_discovered[*]} " == *$' n\nl\n '* ]]
+    [[ " ${_stow_sh_discovered[*]} " == *" dot-x "* ]]
+
+    _stow_sh_dotfiles=true
+    stow_sh::__discover_packages "$dir"
+    [ "${#_stow_sh_discovered[@]}" -eq 4 ]
+
+    stow_sh::__discover_packages "$dir/b/nested"
+    [ "${#_stow_sh_discovered[@]}" -eq 0 ]
+}
+
+@test "setup_paths: a source or a target that cannot be resolved is an error" {
+    mkdir -p "$BATS_TEST_TMPDIR/s/pkg"
+    parse_no_git -d "$BATS_TEST_TMPDIR/missing/s" pkg
+    run stow_sh::setup_paths
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"Cannot resolve the directory '$BATS_TEST_TMPDIR/missing/s'"* ]]
+
+    _stow_sh_dir="$BATS_TEST_TMPDIR/s"
+    _stow_sh_target="$BATS_TEST_TMPDIR/missing/t"
+    run stow_sh::setup_paths
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"Cannot resolve the directory '$BATS_TEST_TMPDIR/missing/t'"* ]]
+}

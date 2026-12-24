@@ -13,7 +13,7 @@
 # Only environment variables that are actually set are considered.
 # No paths are hardcoded — barriers are derived purely from XDG_* values.
 #
-# Depends on: log.sh
+# Depends on: log.sh, path.sh (canonical paths)
 
 # The XDG environment variables we check for fold barriers.
 # Each value is resolved to an absolute path and compared to the stow target.
@@ -44,17 +44,20 @@ stow_sh::compute_xdg_barriers() {
     local target="$1"
 
     # Normalize target to absolute path with trailing slash for prefix matching
-    # A command substitution would drop a newline at the end of a path.
-    IFS= read -r -d '' target < <(realpath -z -m -- "$target")
+    stow_sh::__canonical_path "$target" missing
+    # shellcheck disable=SC2154  # set by __canonical_path (path.sh)
+    target="$_stow_sh_canonical"
     local target_prefix="${target%/}/"
 
     local var xdg_path canonical dir rel
     for var in "${_STOW_SH_XDG_VARS[@]}"; do
         [[ -n "${!var:-}" ]] || continue
 
-        # -s keeps the symlinks: the path as written, absolute and without "..".
-        IFS= read -r -d '' xdg_path < <(realpath -z -ms -- "${!var}")
-        IFS= read -r -d '' canonical < <(realpath -z -m -- "${!var}")
+        # The path as written, absolute and without "..", keeps its symlinks.
+        stow_sh::__canonical_path "${!var}" lexical
+        xdg_path="$_stow_sh_canonical"
+        stow_sh::__canonical_path "${!var}" missing
+        canonical="$_stow_sh_canonical"
         local -A barriers=()
         [[ "$canonical" != "$target_prefix"?* ]] || barriers["${canonical#"$target_prefix"}"]=1
 
