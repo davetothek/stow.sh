@@ -274,10 +274,10 @@ bats_require_minimum_version 1.5.0
 }
 
 @test "list: packages keep the order of the command line, files are sorted" {
-    put "$PKG/b" "$PKG/a/z" "$PKG/a.x" "$PKG/B" "$SOURCE_DIR/extra/1"
+    put "$PKG/b" "$PKG/a/z" "$PKG/a.x" "$PKG/C" "$SOURCE_DIR/extra/1"
     list -G pkg extra
     [ "$status" -eq 0 ]
-    [ "$(cut -f2,3 <<< "$output")" = "$(printf '%s\t%s\n' pkg "$TARGET_DIR/B" pkg "$TARGET_DIR/a.x" \
+    [ "$(cut -f2,3 <<< "$output")" = "$(printf '%s\t%s\n' pkg "$TARGET_DIR/C" pkg "$TARGET_DIR/a.x" \
         pkg "$TARGET_DIR/a/z" pkg "$TARGET_DIR/b" extra "$TARGET_DIR/1")" ]
 }
 

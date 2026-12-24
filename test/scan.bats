@@ -112,7 +112,8 @@ teardown() {
 @test "scan_package gives byte order, whatever the order on the disk" {
     local -a files=() sorted=()
     local name
-    for name in m z a Z .b 10 9 'a b' a-b é _ d/x d.x; do
+    # No two names differ only in case: a disk can treat them as one.
+    for name in m z a Y .b 10 9 'a b' a-b é _ d/x d.x; do
         mkdir -p "$(dirname "$TEST_PKG/order/$name")"
         touch "$TEST_PKG/order/$name"
     done

@@ -382,15 +382,15 @@ parse_no_git() {
 }
 
 @test "setup_paths: uses -d for source" {
-    parse_no_git -d /tmp -S .
+    parse_no_git -d "$BATS_TEST_TMPDIR" -S .
     stow_sh::setup_paths
-    [[ "$(stow_sh::get_source)" == "/tmp" ]]
+    [[ "$(stow_sh::get_source)" == "$(cd "$BATS_TEST_TMPDIR" && pwd -P)" ]]
 }
 
 @test "setup_paths: uses -t for target" {
-    parse_no_git -t /tmp -S .
+    parse_no_git -t "$BATS_TEST_TMPDIR" -S .
     stow_sh::setup_paths
-    [[ "$(stow_sh::get_target)" == "/tmp" ]]
+    [[ "$(stow_sh::get_target)" == "$(cd "$BATS_TEST_TMPDIR" && pwd -P)" ]]
 }
 
 @test "setup_paths: canonicalizes a symlinked target (relpath invariant)" {
