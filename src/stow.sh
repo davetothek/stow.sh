@@ -85,7 +85,8 @@ declare -gA _stow_sh_claim_keys=()
 
 # Paths that a dry-run pass would delete: links, and directories that the
 # parent cleanup would find empty. They are still on disk, and the later
-# operations of the pass must not see them. Always empty in a real pass.
+# operations of the pass must not see them. Always empty in a real pass. A path
+# below a symlink of the user is a key under its real path too.
 declare -gA _stow_sh_vacated=()
 
 # Number of entries that stay in a directory of the vacated paths. The disk
@@ -222,7 +223,14 @@ stow_sh::__find_own_claim() {
 # Returns: 0 if the path would be gone, 1 otherwise
 stow_sh::__is_vacated() {
     [[ ${#_stow_sh_vacated[@]} -gt 0 ]] || return 1
-    [[ -n "${_stow_sh_vacated[$1]+set}" ]] || stow_sh::__has_ancestor_in "$1" _stow_sh_vacated "$2"
+    [[ -n "${_stow_sh_vacated[$1]+set}" ]] && return 0
+    stow_sh::__has_ancestor_in "$1" _stow_sh_vacated "$2" && return 0
+
+    # The pass can delete the path under another name.
+    stow_sh::__real_path "$1" "$2"
+    [[ "$_stow_sh_real_path" != "$1" ]] || return 1
+    [[ -n "${_stow_sh_vacated[$_stow_sh_real_path]+set}" ]] \
+        || stow_sh::__has_ancestor_in "$_stow_sh_real_path" _stow_sh_vacated "$2"
 }
 
 # Check in a dry-run pass that the real pass can create, move, or delete an
@@ -254,7 +262,8 @@ stow_sh::__check_writable() {
 
 # Record that a dry-run pass would delete a link, and each parent directory
 # that only holds deleted entries then. This mirrors the parent cleanup of
-# __unlink.
+# __unlink. A link that exists only as a claim of the pass is not on disk, but
+# its deletion can leave an empty directory behind too.
 #
 # Usage: stow_sh::__vacate link_path target_dir
 # Returns: 0 on success, 1 if the real pass has no permission for a deletion
@@ -262,20 +271,26 @@ stow_sh::__vacate() {
     local path="$1"
     local target_dir="$2"
 
-    local dir entry left
-    while [[ -z "${_stow_sh_vacated[$path]+set}" ]]; do
-        _stow_sh_vacated["$path"]=1
-
+    local dir entry left deleted
+    while true; do
         stow_sh::__parent_of "$path"
         dir="$_stow_sh_parent"
-        stow_sh::__check_writable "$dir" "$target_dir" || return 1
+
+        # Number of entries of the parent that go away on disk.
+        deleted=0
+        if [[ (-e "$path" || -L "$path") && -z "${_stow_sh_vacated[$path]+set}" ]]; then
+            deleted=1
+            _stow_sh_vacated["$path"]=1
+            stow_sh::__vacate_real_path "$path" "$target_dir"
+            stow_sh::__check_writable "$dir" "$target_dir" || return 1
+        fi
         [[ "$dir" == "$target_dir" || "$dir" == "/" || -L "$dir" ]] && return 0
 
         if [[ -n "${_stow_sh_vacate_left[$dir]+set}" ]]; then
             # Read first: an arithmetic subscript expands twice, and a path
             # with $(...) runs as a command.
             left="${_stow_sh_vacate_left[$dir]}"
-            left=$((left - 1))
+            left=$((left - deleted))
         else
             left=0
             stow_sh::__list_dir "$dir"
@@ -290,7 +305,21 @@ stow_sh::__vacate() {
         stow_sh::__has_claims_under "$dir" "$target_dir" && return 0
         path="$dir"
     done
-    return 0
+}
+
+# Record a deleted path under its real path too, if a symlink of the user lies
+# above it. A later operation can meet the path under that name.
+#
+# Usage: stow_sh::__vacate_real_path path target_dir
+stow_sh::__vacate_real_path() {
+    local left
+    stow_sh::__real_path "$1" "$2"
+    [[ "$_stow_sh_real_path" != "$1" ]] || return 0
+    _stow_sh_vacated["$_stow_sh_real_path"]=1
+    stow_sh::__parent_of "$_stow_sh_real_path"
+    [[ -n "${_stow_sh_vacate_left[$_stow_sh_parent]+set}" ]] || return 0
+    left="${_stow_sh_vacate_left[$_stow_sh_parent]}"
+    _stow_sh_vacate_left["$_stow_sh_parent"]=$((left - 1))
 }
 
 # Read a symlink's content (raw, not canonicalized) through the cache.
@@ -1148,7 +1177,7 @@ stow_sh::__unfold_stale_walk() {
             # shellcheck disable=SC2154  # set by __relpath (path.sh)
             stow_sh::__run_op \
                 "link tracked symlink: '$dest' -> '$entry'" \
-                "link $dest -> $entry" \
+                "link $dest -> $_stow_sh_rel" \
                 "Linking tracked symlink: '$dest' -> '$entry'" \
                 "+" "$dest -> $_stow_sh_rel" \
                 ln -sT "$_stow_sh_rel" "$dest" || rc=$?
@@ -1419,6 +1448,13 @@ stow_sh::__check_ancestors() {
                     return 1
                 fi
             else
+                # A dry-run still sees a directory that this pass would delete.
+                # The symlink to it dangles in the real pass.
+                if [[ -z "${_stow_sh_claimed_under[$ancestor_target]+set}" ]] \
+                    && stow_sh::__is_vacated "$ancestor_target" "$target_dir"; then
+                    stow_sh::log error "Conflict: '$dir' leads to '$ancestor_target', which this run removes, so '$link_path' cannot be created below it"
+                    return 1
+                fi
                 # The nearest symlink gives the full canonical path.
                 [[ "$_stow_sh_ancestor_foreign" == true ]] \
                     || _stow_sh_ancestor_canonical="$ancestor_target${link_path#"$dir"}"
@@ -1787,6 +1823,10 @@ stow_sh::__remove_covering_fold() {
             return 0
         fi
         if [[ -L "$dir" ]]; then
+            # The sweep of a restow took it apart. Only a dry-run still sees it.
+            case "${_stow_sh_unfolded_folds[$dir]:-}" in
+                unfolded | dropped) return 0 ;;
+            esac
             stow_sh::__canonical_path "$dir"
             ancestor_target="$_stow_sh_canonical"
             # The ancestor covers this file if it is a fold point of the
@@ -1795,8 +1835,7 @@ stow_sh::__remove_covering_fold() {
             # path of the package is not a fold point and stays.
             if stow_sh::__is_own_link "$ancestor_target" "$dir" "$pkg_dir" "$target_dir"; then
                 _stow_sh_handled_ancestors["$dir"]=1
-                # The sweep of a restow decided on this fold point: it keeps
-                # it, or a dry-run still sees one that comes apart.
+                # The sweep of a restow keeps this fold point.
                 [[ -n "${_stow_sh_unfolded_folds[$dir]+set}" ]] && return 0
                 stow_sh::log debug 1 "Removing ancestor fold point: '$dir' (covers '$link_path')"
                 stow_sh::__remove_link "$ancestor_target" "$dir" "$pkg_dir" "$target_dir"
@@ -1899,8 +1938,6 @@ stow_sh::__unlink() {
     [[ $rc -eq 1 ]] && return 1
     stow_sh::__release_claim "$link_path" "$target_dir"
     if [[ $rc -eq 2 ]]; then
-        # A link that exists only as a claim leaves nothing behind on disk.
-        [[ -L "$link_path" ]] || return 0
         stow_sh::__vacate "$link_path" "$target_dir"
         return
     fi

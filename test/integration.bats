@@ -4029,3 +4029,60 @@ _fold_shared() {
     [[ "$output" == *"Conflict: '$TARGET_DIR/.config/d' is a fold point"* ]]
     [ "$(_snapshot)" = "$before" ]
 }
+
+@test "integration: the pre-flight sees that an unstow empties a directory with two names" {
+    local before
+    mkdir -p "$SOURCE_DIR/a/.config" "$SOURCE_DIR/b/cfg" "$SOURCE_DIR/c/cfg" "$SOURCE_DIR/c/.config" "$TARGET_DIR/cfg"
+    touch "$SOURCE_DIR/a/.config/f" "$SOURCE_DIR/b/cfg/g" "$SOURCE_DIR/c/.config/f" "$SOURCE_DIR/c/cfg/g"
+    ln -s cfg "$TARGET_DIR/.config"
+    before="$(_snapshot)"
+
+    # The links exist only as claims of the pass.
+    run "$STOW_SH" -G --no-xdg --no-folding -d "$SOURCE_DIR" -t "$TARGET_DIR" -R c c
+    echo "$output"
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"'$TARGET_DIR/.config' leads to '$TARGET_DIR/cfg', which this run removes"* ]]
+    [ "$(_snapshot)" = "$before" ]
+
+    "$STOW_SH" -G --no-xdg --no-folding -d "$SOURCE_DIR" -t "$TARGET_DIR" b
+    before="$(_snapshot)"
+    run "$STOW_SH" -G --no-xdg --no-folding -d "$SOURCE_DIR" -t "$TARGET_DIR" -S a -D b
+    echo "$output"
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"'$TARGET_DIR/.config' leads to '$TARGET_DIR/cfg', which this run removes"* ]]
+    [ "$(_snapshot)" = "$before" ]
+}
+
+@test "integration: an unstow frees a path that another package gives a second name" {
+    mkdir -p "$SOURCE_DIR/a/.config" "$SOURCE_DIR/b/cfg" "$TARGET_DIR/cfg"
+    echo "a" > "$SOURCE_DIR/a/.config/f"
+    echo "b" > "$SOURCE_DIR/b/cfg/f"
+    touch "$TARGET_DIR/cfg/user"
+    ln -s cfg "$TARGET_DIR/.config"
+    "$STOW_SH" -G --no-xdg --no-folding -d "$SOURCE_DIR" -t "$TARGET_DIR" b
+
+    run "$STOW_SH" -G --no-xdg --no-folding -d "$SOURCE_DIR" -t "$TARGET_DIR" -D b -S a
+    echo "$output"
+    [ "$status" -eq 0 ]
+    [ "$(cat "$TARGET_DIR/cfg/f")" = a ]
+}
+
+@test "integration: the dry-run of a restow prints the lines of the real run after an unfold" {
+    local planned
+    git -C "$SOURCE_DIR" init -q
+    mkdir -p "$SOURCE_DIR/pkg/cfg" "$SOURCE_DIR/pkg/e"
+    touch "$SOURCE_DIR/pkg/cfg/f" "$SOURCE_DIR/pkg/e/f" "$SOURCE_DIR/pkg/cfg/file"
+    ln -s file "$SOURCE_DIR/pkg/cfg/link"
+    git -C "$SOURCE_DIR" add -A
+    # The user links e to another directory of the package.
+    ln -s ../dotfiles/pkg/cfg "$TARGET_DIR/e"
+
+    run "$STOW_SH" -n --no-xdg --no-folding -d "$SOURCE_DIR" -t "$TARGET_DIR" -R pkg
+    echo "$output"
+    [ "$status" -eq 0 ]
+    planned="$(sed -e 's/^? WOULD link /+ /' -e 's/^? WOULD /+ /' <<< "$output")"
+    run "$STOW_SH" --no-xdg --no-folding -d "$SOURCE_DIR" -t "$TARGET_DIR" -R pkg
+    echo "$output"
+    [ "$status" -eq 0 ]
+    [ "$output" = "$planned" ]
+}
