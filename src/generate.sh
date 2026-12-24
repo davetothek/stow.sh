@@ -145,6 +145,12 @@ stow_sh::complete_packages() {
     fi
     # find takes a path that starts with "-" for an option.
     [[ "$dir" == /* ]] || dir="./$dir"
+    # An error in .stowrc ends only the subshell, and the file then has no effect.
+    # shellcheck disable=SC2154  # set by __scan_source_dir (args.sh)
+    if [[ "$_stow_sh_scanned_rc" == true ]] \
+        && (stow_sh::__parse_stowrc "$dir" && stow_sh::is_dotfiles) &> /dev/null; then
+        _stow_sh_dotfiles=true
+    fi
     if [[ "$word" == */* ]]; then
         prefix="${word%/*}/"
         dir+="/$prefix"
@@ -555,6 +561,10 @@ ROFF
     done
     cat << 'ROFF'
 .SH FILES
+.TP
+\fISOURCE\fR/.stowrc
+The default options, one on each line.
+stow.sh reads the file only from the source directory.
 .TP
 \fIPACKAGE\fR/.stowignore
 The glob patterns of the files that stow.sh ignores in the package, one on each line.

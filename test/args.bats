@@ -782,7 +782,7 @@ ops() {
 
 # Print the option labels of the parser, one on each line, such as "--dir=*".
 parser_labels() {
-    declare -f stow_sh::parse_args | grep -E '^ *-[^ ]+( \| -[^ ]+)*\)$' \
+    declare -f stow_sh::__parse_options | grep -E '^ *-[^ ]+( \| -[^ ]+)*\)$' \
         | tr -d ' )' | tr '|' '\n' | grep -v -x -e '--' -e '-\*' | sort -u
 }
 
@@ -847,4 +847,303 @@ usage_spellings() {
         echo "option: $spelling"
         grep -q -E -e "(^|[ /])${spelling}([ ,=]|\$)" <<< "$block"
     done < <(usage_spellings | grep '^--' | sed 's/=$//')
+}
+
+# --- .stowrc ---
+
+# Write a .stowrc file with one line for each argument, in a source directory with
+# the package pkg. Sets RC_DIR.
+rc() {
+    RC_DIR="$BATS_TEST_TMPDIR/rc"
+    mkdir -p "$RC_DIR/pkg"
+    printf '%s\n' "$@" > "$RC_DIR/.stowrc"
+}
+
+# Parse a command line for the source directory of the file.
+parse_rc() {
+    stow_sh::parse_args -d "$RC_DIR" "$@"
+}
+
+# Expect an error of the file: the message starts with the file, and the line if
+# the location has one.
+#
+# Usage: rc_error location message [arg ...]
+rc_error() {
+    local expected="[ERR] $RC_DIR/.stowrc:$1 $2"
+    shift 2
+    run parse_rc -G "$@" pkg
+    echo "expected: $expected"
+    echo "$output" | head -n 3
+    [ "$status" -eq 1 ]
+    [ "${lines[0]}" = "$expected" ]
+}
+
+@test "stowrc: each option that the file can hold applies" {
+    rc --target=/t --ignore=a --ignore-glob=b --defer=c --override=d --no-folding \
+        --no-xdg --no-git --no-evict --dotfiles --verbose --color=never --dry-run
+    parse_rc pkg 2> /dev/null
+    [ "$(stow_sh::get_target)" = /t ]
+    [ "$(stow_sh::get_ignore)" = a ]
+    [ "$(stow_sh::get_ignore_glob)" = b ]
+    [ "${_stow_sh_defer[*]}" = "^(c)" ]
+    [ "${_stow_sh_override[*]}" = "^(d)" ]
+    stow_sh::is_folding_disabled
+    [ "$_stow_sh_xdg_mode" = false ]
+    [ "$(stow_sh::get_git_mode)" = false ]
+    [ "$_stow_sh_evict" = false ]
+    stow_sh::is_dotfiles
+    [ "$(stow_sh::get_debug)" = 1 ]
+    [ "$(stow_sh::get_color_mode)" = never ]
+    stow_sh::is_dry_run
+    [ "$(stow_sh::get_stow_packages)" = pkg ]
+}
+
+@test "stowrc: a line has the option, with the value after = or after blanks" {
+    rc '# a comment' '' '   ' $'\t--dotfiles  ' '  # --no-xdg' '--ignore  a b ' \
+        $'--ignore-glob\t c "d" ' '--ignore-glob=e = f' '--color never' '-ig h' '-I i' \
+        '-vvi=j' '-nt  /k l' $'--no-folding\r'
+    # The last line has no newline.
+    printf '%s' '--no-xdg' >> "$RC_DIR/.stowrc"
+    parse_rc -G pkg 2> /dev/null
+    stow_sh::is_dotfiles
+    [ "$(stow_sh::get_ignore)" = $'a b\ng h\n=j' ]
+    [ "$(stow_sh::get_ignore_glob)" = $'c "d"\ne = f\ni' ]
+    [ "$(stow_sh::get_color_mode)" = never ]
+    [ "$(stow_sh::get_debug)" = 2 ]
+    [ "$(stow_sh::get_target)" = "/k l" ]
+    stow_sh::is_dry_run
+    stow_sh::is_folding_disabled
+    [ "$_stow_sh_xdg_mode" = false ]
+}
+
+@test "stowrc: ~ at the start of a target is the home directory" {
+    local HOME="$BATS_TEST_TMPDIR/my home" line
+    for line in '--target=~/x' '--target ~/x' '-t ~/x' '-t~/x' '-vt~/x'; do
+        rc "$line"
+        [ "$(parse_rc -G pkg 2> /dev/null && stow_sh::get_target)" = "$HOME/x" ]
+    done
+    rc '--target ~'
+    [ "$(parse_rc -G pkg && stow_sh::get_target)" = "$HOME" ]
+
+    rc '--ignore-glob ~/x'
+    parse_rc -G pkg
+    [ "$(stow_sh::get_ignore_glob)" = '~/x' ]
+}
+
+@test "stowrc: ~ without a home directory is an error" {
+    rc '--target ~/x'
+    HOME="" rc_error 1: "Cannot expand '~/x': HOME is not set"
+    unset HOME
+    rc_error 1: "Cannot expand '~/x': HOME is not set"
+}
+
+@test "stowrc: a relative target starts at the source directory, and nothing else expands" {
+    local value
+    for value in ../home '~root/x' '$HOME/x' '"~/x"' '*' -x; do
+        rc "--target=$value"
+        [ "$(parse_rc -G pkg && stow_sh::get_target)" = "$RC_DIR/$value" ]
+    done
+    rc '--target ../home'
+    cd "$RC_DIR"
+    [ "$(stow_sh::parse_args -G pkg && stow_sh::get_target)" = ./../home ]
+}
+
+@test "stowrc: an option that the file cannot hold is an error in each spelling" {
+    local option
+    for option in "${_STOW_SH_RC_REFUSED[@]}"; do
+        rc '# comment' "$option"
+        rc_error 2: "Option $option is not allowed in this file"
+        rc '' '' "  $option pkg"
+        rc_error 3: "Option $option is not allowed in this file"
+        if [[ "$option" == --* ]]; then
+            rc "$option=pkg"
+        else
+            rc "${option}pkg"
+        fi
+        rc_error 1: "Option $option is not allowed in this file"
+    done
+}
+
+@test "stowrc: an option that the file cannot hold is an error in a group" {
+    local -A groups=(
+        [-vf]=-f [-nD]=-D [-vnS]=-S [-vRpkg]=-R [-gL]=-L [-vd/x]=-d [-vh]=-h [-v-]=-- [-v-force]=--
+    )
+    local group
+    for group in "${!groups[@]}"; do
+        rc "$group"
+        rc_error 1: "Option ${groups[$group]} is not allowed in this file"
+    done
+    # The text after an option with a value is the value.
+    rc '-vifd'
+    parse_rc -G pkg 2> /dev/null
+    [ "$(stow_sh::get_ignore)" = fd ]
+    [ "$_stow_sh_force" = false ]
+}
+
+@test "stowrc: a NUL byte does not hide an option that the file cannot hold" {
+    rc
+    printf -- '--for\0ce\n' > "$RC_DIR/.stowrc"
+    rc_error 1: "Option --force is not allowed in this file"
+}
+
+@test "stowrc: a line that is no valid option is an error with the line" {
+    rc --dotfiles pkg
+    rc_error 2: "Not an option: 'pkg' (the file holds only options)"
+    rc --bogus
+    rc_error 1: "Unknown option: --bogus"
+    rc '--bogus x'
+    rc_error 1: "Unknown option: --bogus=x"
+    rc -x
+    rc_error 1: "Unknown option: -x"
+    rc -
+    rc_error 1: "Unknown option: -"
+    rc '--complete-packages x'
+    rc_error 1: "Unknown option: --complete-packages=x"
+    rc '--dotfiles pkg'
+    rc_error 1: "Unknown option: --dotfiles=pkg"
+    rc '-v pkg'
+    rc_error 1: "Unexpected text after -v: 'pkg'"
+}
+
+@test "stowrc: a wrong or missing value is an error with the line" {
+    local line
+    # The first package of the command line is not the value.
+    for line in --target -t --ignore --ignore-glob -I --defer --override --target= '--defer='; do
+        rc '' "$line"
+        rc_error 2: "Option ${line%=} requires a value"
+    done
+    rc --color=red
+    rc_error 1: "Invalid color mode: 'red' (expected auto, always or never)"
+    rc --verbose=x
+    rc_error 1: "Invalid verbosity level: 'x' (expected a number)"
+    rc '--ignore ['
+    rc_error 1: "Invalid ignore regex: '['"
+}
+
+@test "stowrc: an error shows a control character of the file in quotes" {
+    rc $'--x\e]0;title\a'
+    run parse_rc -G pkg
+    [ "$status" -eq 1 ]
+    [[ "$output" != *$'\e'* ]]
+    [[ "${lines[0]}" == *".stowrc:1: Unknown option: --x\\E]0;title\\a'" ]]
+}
+
+@test "stowrc: an error of the command line does not name the file" {
+    rc --dotfiles
+    run parse_rc --bogus
+    [ "$status" -eq 1 ]
+    [ "${lines[0]}" = "[ERR] Unknown option: --bogus" ]
+}
+
+@test "stowrc: a file that cannot be read is an error" {
+    rc
+    rm "$RC_DIR/.stowrc"
+    mkdir "$RC_DIR/.stowrc"
+    rc_error "" "Cannot read the file"
+    rmdir "$RC_DIR/.stowrc"
+    ln -s nowhere "$RC_DIR/.stowrc"
+    rc_error "" "Cannot read the file"
+    rm "$RC_DIR/.stowrc"
+    parse_rc -G pkg
+
+    rc --dotfiles
+    chmod 000 "$RC_DIR/.stowrc"
+    [ ! -r "$RC_DIR/.stowrc" ] || skip "root can read each file"
+    rc_error "" "Cannot read the file"
+}
+
+@test "stowrc: the command line wins for an option with one value" {
+    rc --target=/file --color=never --verbose=2
+    parse_rc -G --target=/line --color=always --verbose=0 pkg 2> /dev/null
+    [ "$(stow_sh::get_target)" = /line ]
+    [ "$(stow_sh::get_color_mode)" = always ]
+    [ "$(stow_sh::get_debug)" = 0 ]
+}
+
+@test "stowrc: -v on the command line raises the level of the file" {
+    rc --verbose=1
+    parse_rc -G -v pkg 2> /dev/null
+    [ "$(stow_sh::get_debug)" = 2 ]
+}
+
+@test "stowrc: patterns of the command line come after those of the file" {
+    rc --ignore=a --ignore-glob=a --defer=a --override=a
+    parse_rc -G -i b -I b --defer=b --override=b pkg
+    [ "$(stow_sh::get_ignore)" = $'a\nb' ]
+    [ "$(stow_sh::get_ignore_glob)" = $'a\nb' ]
+    [ "${_stow_sh_defer[*]}" = "^(a) ^(b)" ]
+    [ "${_stow_sh_override[*]}" = "^(a) ^(b)" ]
+}
+
+@test "stowrc: the command line wins for a pair of opposite options" {
+    local repo="$BATS_TEST_TMPDIR/rc"
+    rc --git --evict
+    git -C "$repo" init -q
+    [ "$(parse_rc --no-git --no-evict pkg && echo "$_stow_sh_git_mode $_stow_sh_evict")" = "false false" ]
+    [ "$(parse_rc pkg && echo "$_stow_sh_git_mode $_stow_sh_evict")" = "true true" ]
+    rc --no-git --no-evict
+    [ "$(parse_rc -g --evict pkg && echo "$_stow_sh_git_mode $_stow_sh_evict")" = "true true" ]
+    [ "$(parse_rc pkg && echo "$_stow_sh_git_mode $_stow_sh_evict")" = "false false" ]
+}
+
+@test "stowrc: a pair of opposite options in one place is an error" {
+    rc -g -v --no-git
+    run parse_rc pkg
+    [ "$status" -eq 1 ]
+    [ "${lines[-1]}" = "[ERR] $RC_DIR/.stowrc: -g/--git and -G/--no-git are mutually exclusive" ]
+    rc --evict
+    run parse_rc -G --evict --no-evict pkg
+    [ "$status" -eq 1 ]
+    [ "$output" = "[ERR] --evict and --no-evict are mutually exclusive" ]
+}
+
+@test "stowrc: the action of each package stays" {
+    rc -n '-t /t' --dotfiles '-i x'
+    mkdir "$RC_DIR"/{a,b,c}
+    parse_rc -G a -D b -R c
+    [ "$(stow_sh::get_stow_packages)" = a ]
+    [ "$(stow_sh::get_unstow_packages)" = b ]
+    [ "$(stow_sh::get_restow_packages)" = c ]
+}
+
+@test "stowrc: without packages, the last action of the command line applies" {
+    rc -n '-t /t'
+    parse_rc -G -D
+    [ "$(stow_sh::get_unstow_packages)" = pkg ]
+    [ -z "$(stow_sh::get_stow_packages)" ]
+}
+
+@test "stowrc: --no-stowrc ignores the file" {
+    rc --bogus
+    parse_rc -G --no-stowrc pkg
+    # The word is a value or a package here, so the run reads the file.
+    rc_error 1: "Unknown option: --bogus" -i --no-stowrc
+    run stow_sh::parse_args -G -d "$RC_DIR" -- --no-stowrc
+    [ "$status" -eq 1 ]
+}
+
+@test "stowrc: a value or a package that looks like an informational option reads the file" {
+    local args
+    rc --bogus
+    for args in "-i --help" "-ih" "-I --man" "--defer --version" "-t -h"; do
+        # shellcheck disable=SC2086
+        rc_error 1: "Unknown option: --bogus" $args
+    done
+}
+
+@test "stowrc: each option of the usage text is allowed or refused on purpose" {
+    local -a allowed=(
+        -t --target -g --git -G --no-git -i --ignore -I --ignore-glob --no-folding --no-xdg
+        --dotfiles --evict --no-evict --defer --override -v --verbose --color -n --no --dry-run
+    )
+    local option
+    # "--" is no option of the usage text.
+    diff <(usage_spellings | sed 's/=$//' | sort -u) \
+        <(printf '%s\n' "${allowed[@]}" "${_STOW_SH_RC_REFUSED[@]}" | grep -v -x -e -- | sort)
+    for option in "${allowed[@]}"; do
+        rc "$option"
+        run parse_rc -G pkg
+        echo "$option: $output"
+        [[ "$output" != *"not allowed"* && "$output" != *"mutually"* ]]
+    done
 }

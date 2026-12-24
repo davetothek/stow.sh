@@ -15,6 +15,9 @@
 # source directory. If none are found, falls back to self-stow mode (treating
 # the source directory itself as the package).
 #
+# The .stowrc file of the source directory holds default options. They apply
+# before the command line, and the command line can override them.
+#
 # Depends on: log.sh (which also owns the verbosity level), path.sh,
 #             generate.sh (--completion, --man)
 
@@ -77,6 +80,22 @@ declare -grA _STOW_SH_VALUE_WORDS=(
 # setup_paths fills it, because the lists hold canonical paths after it. The
 # path of a package that is a symlink does not end with the package name.
 declare -gA _stow_sh_package_names=()
+
+# The options that .stowrc cannot hold. Its options apply to each run, also to the
+# first run in a repository of another person. An option of these kinds has to be
+# typed: an action, the source directory (which locates the file), an option that
+# replaces or moves a file of the user, and an option that ends the parse.
+readonly _STOW_SH_RC_REFUSED=(
+    -S --stow -D --delete -R --restow -L --list -d --dir -f --force --adopt
+    --no-stowrc -h --help --version --completion --man --
+)
+
+# The option lines of .stowrc, for the debug message.
+declare -ga _stow_sh_rc_lines=()
+
+# Where the option under the parser comes from, as "file:line: ". Empty for the
+# command line.
+_stow_sh_option_origin=""
 
 # --- Getter functions ---
 # Each getter prints the corresponding state variable. They serve callers
@@ -169,9 +188,16 @@ Directories:
                             (default: current directory)
   -t, --target DIR, --target=DIR
                             Target directory for symlinks
-                            (default: parent of source directory)
+                            (default: parent of source directory).
                             It must not be, or lie inside, the source
                             directory or a package
+      --no-stowrc           Do not read the .stowrc file of the source
+                            directory
+
+  A .stowrc file in the source directory can hold default options (one per
+  line). They apply before the options of the command line. The file cannot
+  hold an action, --dir, --force or --adopt. Lines starting with # are
+  comments.
 
 Filtering:
   -g, --git                 Use .gitignore rules to skip ignored files
@@ -279,12 +305,25 @@ stow_sh::__add_packages() {
     done
 }
 
+# Report an error of an option, with the file and the line if .stowrc holds the
+# option. The text of the file can contain control characters, which a terminal
+# must not receive.
+#
+# Usage: stow_sh::__option_error message
+stow_sh::__option_error() {
+    local message="$_stow_sh_option_origin$1"
+    if [[ -n "$_stow_sh_option_origin" && "$message" == *[[:cntrl:]]* ]]; then
+        printf -v message '%q' "$message"
+    fi
+    stow_sh::log error "$message"
+}
+
 # Exit with an error unless an option that takes a value has one.
 #
 # Usage: stow_sh::__require_value option value
 stow_sh::__require_value() {
     if [[ -z "$2" ]]; then
-        stow_sh::log error "Option $1 requires a value"
+        stow_sh::__option_error "Option $1 requires a value"
         exit 1
     fi
 }
@@ -302,7 +341,7 @@ stow_sh::__require_word() {
         [[ "$word" != "$3" ]] || return 0
     done
     printf -v list '%s, ' "${words[@]:0:${#words[@]}-1}"
-    stow_sh::log error "Invalid $2: '$3' (expected ${list%, } or ${words[-1]})"
+    stow_sh::__option_error "Invalid $2: '$3' (expected ${list%, } or ${words[-1]})"
     exit 1
 }
 
@@ -331,7 +370,7 @@ stow_sh::__add_regex() {
     stow_sh::__try_regex "$pattern" || status=$?
     [[ $status -eq 2 ]] || { status=0 && stow_sh::__try_regex "$regex"; } || status=$?
     if [[ $status -eq 2 ]]; then
-        stow_sh::log error "Invalid $label regex: '$pattern'"
+        stow_sh::__option_error "Invalid $label regex: '$pattern'"
         exit 1
     fi
     _regexes+=("$regex")
@@ -344,7 +383,7 @@ stow_sh::__add_regex() {
 #   first_seen, second_seen — non-empty when the flag is given
 stow_sh::__reject_both() {
     if [[ -n "$1" && -n "$2" ]]; then
-        stow_sh::log error "$3 are mutually exclusive"
+        stow_sh::__option_error "$3 are mutually exclusive"
         exit 1
     fi
 }
@@ -412,10 +451,13 @@ stow_sh::__discover_packages() {
 # Sets: _stow_sh_scanned_dir — the value of the last -d/--dir as typed, empty
 #                              without one
 #       _stow_sh_scanned_dotfiles — true if --dotfiles is given
+#       _stow_sh_scanned_rc — true if the run reads .stowrc: neither --no-stowrc
+#                             nor an option that only prints information is given
 stow_sh::__scan_source_dir() {
     local word letters
     _stow_sh_scanned_dir=""
     _stow_sh_scanned_dotfiles=false
+    _stow_sh_scanned_rc=true
     while [[ $# -gt 0 ]]; do
         word="$1"
         shift
@@ -423,7 +465,9 @@ stow_sh::__scan_source_dir() {
             --) return 0 ;;
             --dir=*) _stow_sh_scanned_dir="${word#*=}" ;;
             --dotfiles) _stow_sh_scanned_dotfiles=true ;;
+            --no-stowrc | --help | --version | --man | --completion=*) _stow_sh_scanned_rc=false ;;
             --*)
+                [[ "$word" != --completion ]] || _stow_sh_scanned_rc=false
                 [[ " ${_STOW_SH_VALUE_LONGS[*]} " == *" $word "* && $# -gt 0 ]] || continue
                 [[ "$word" != --dir ]] || _stow_sh_scanned_dir="$1"
                 shift
@@ -433,6 +477,7 @@ stow_sh::__scan_source_dir() {
                 while [[ -n "$letters" ]]; do
                     # parse_args expands "-v-" to "-v" and "--".
                     [[ "$letters" != -* ]] || return 0
+                    [[ "$letters" != h* ]] || _stow_sh_scanned_rc=false
                     if [[ "$_STOW_SH_VALUE_SHORTS" == *"${letters:0:1}"* ]]; then
                         # The value is the rest of the word, or the next word.
                         if [[ ${#letters} -eq 1 ]]; then
@@ -450,22 +495,22 @@ stow_sh::__scan_source_dir() {
     done
 }
 
-# Parse command-line arguments into module state.
+# Parse options and packages into module state, up to the last word.
 #
-# Handles short-flag expansion (e.g. -vvn → -v -v -n, -t/path), long options,
-# multi-value flags (-i pat1 pat2), and auto-detection of git mode. Every
-# package argument joins the list of the current action, which is stow until
-# an -S/-D/-R/-L flag sets another. After parsing, discovers packages for the
-# current action if none are given.
+# Handles short-flag expansion (e.g. -vvn → -v -v -n, -t/path), long options and
+# options with a value. Every package argument joins the list of the current
+# action, which an -S/-D/-R/-L flag sets.
 #
-# Usage: stow_sh::parse_args "$@"
-stow_sh::parse_args() {
-    stow_sh::log debug 3 "parse_args() invoked with args: $*"
-    local -A explicit_ops=() # operation name → action flag as typed
-    local -A flag_seen=()    # keyed by flag, for the exclusivity checks
-    local current_op=stow
+# The caller declares the state of one list of words, so .stowrc and the command
+# line do not share it:
+#   current_op — the operation of the packages that follow
+#   explicit_ops — associative: operation name → action flag as typed
+#   flag_seen — associative, keyed by flag, for __check_exclusive_flags
+#
+# Usage: stow_sh::__parse_options [word ...]
+stow_sh::__parse_options() {
     local -a expanded_short_opts
-    local i op
+    local i
 
     while [[ $# -gt 0 ]]; do
         # Expand combined short flags: -vvn → -v -v -n. An option that takes
@@ -524,7 +569,7 @@ stow_sh::parse_args() {
                 ;;
             --verbose=*)
                 if [[ ! "${1#*=}" =~ ^[0-9]+$ ]]; then
-                    stow_sh::log error "Invalid verbosity level: '${1#*=}' (expected a number)"
+                    stow_sh::__option_error "Invalid verbosity level: '${1#*=}' (expected a number)"
                     exit 1
                 fi
                 _stow_sh_debug_level=$((10#${1#*=}))
@@ -618,6 +663,10 @@ stow_sh::parse_args() {
                 stow_sh::__add_regex override _stow_sh_override "${1#*=}" anchored
                 shift
                 ;;
+            --no-stowrc)
+                # parse_args examines this flag before it reads the file.
+                shift
+                ;;
             --dotfiles)
                 _stow_sh_dotfiles=true
                 stow_sh::log debug 2 "Enabled dotfiles name translation"
@@ -662,7 +711,7 @@ stow_sh::parse_args() {
                 break
                 ;;
             -*)
-                stow_sh::log error "Unknown option: $1"
+                stow_sh::__option_error "Unknown option: $1"
                 stow_sh::usage 1
                 ;;
             *)
@@ -671,14 +720,180 @@ stow_sh::parse_args() {
                 ;;
         esac
     done
+}
+
+# Exit with an error when one list of words has both of two opposite flags. The
+# flags are those of flag_seen, see __parse_options.
+#
+# Usage: stow_sh::__check_exclusive_flags
+stow_sh::__check_exclusive_flags() {
+    stow_sh::__reject_both "${flag_seen[git]:-}" "${flag_seen['no-git']:-}" "-g/--git and -G/--no-git"
+    stow_sh::__reject_both "${flag_seen[evict]:-}" "${flag_seen['no-evict']:-}" "--evict and --no-evict"
+}
+
+# Parse the .stowrc file of a source directory into module state. A missing file
+# is no error. The text of the file is data: nothing expands or runs it.
+#
+# Usage: stow_sh::__parse_stowrc dir
+#   dir — the source directory as typed
+# Sets: _stow_sh_rc_lines
+stow_sh::__parse_stowrc() {
+    local dir="$1" file="${1%/}/.stowrc"
+    local -A explicit_ops=() flag_seen=()
+    local current_op=stow
+    local line number=0
+    local _stow_sh_option_origin="$file: "
+
+    [[ -e "$file" || -L "$file" ]] || return 0
+    if [[ ! -f "$file" || ! -r "$file" ]]; then
+        stow_sh::__option_error "Cannot read the file"
+        exit 1
+    fi
+
+    while IFS= read -r line || [[ -n "$line" ]]; do
+        number=$((number + 1))
+        line="${line#"${line%%[![:space:]]*}"}"
+        line="${line%"${line##*[![:space:]]}"}"
+        [[ -n "$line" && "$line" != \#* ]] || continue
+        _stow_sh_option_origin="$file:$number: "
+        stow_sh::__split_rc_line "$line" "$dir"
+        stow_sh::__parse_options "${_stow_sh_rc_words[@]}"
+        _stow_sh_rc_lines+=("$line")
+    done < "$file"
+
+    _stow_sh_option_origin="$file: "
+    stow_sh::__check_exclusive_flags
+}
+
+# Split a line of .stowrc into the words that __parse_options takes, or exit with
+# an error. The line is one option or one group of short flags. The rest of the line
+# is the value of the option, so no word of the file can become a package.
+#
+# Usage: stow_sh::__split_rc_line line dir
+#   line — without blanks at the start and the end
+#   dir — the source directory
+# Sets: _stow_sh_rc_words
+stow_sh::__split_rc_line() {
+    local line="$1" dir="$2" name rest option
+    declare -ga _stow_sh_rc_words=()
+
+    if [[ "$line" != -* ]]; then
+        stow_sh::__option_error "Not an option: '$line' (the file holds only options)"
+        exit 1
+    fi
+
+    name="${line%%[[:space:]]*}"
+    if [[ "$name" == --* ]]; then
+        name="${name%%=*}"
+        stow_sh::__refuse_rc_option "$name"
+        rest="${line#"$name"}"
+        if [[ -z "$rest" ]]; then
+            _stow_sh_rc_words=("$name")
+            return 0
+        fi
+        # The value starts after the "=", or after the blanks.
+        if [[ "$rest" == =* ]]; then
+            rest="${rest#=}"
+        else
+            rest="${rest#"${rest%%[![:space:]]*}"}"
+        fi
+        if [[ " ${_STOW_SH_VALUE_LONGS[*]} " == *" $name "* ]]; then
+            stow_sh::__rc_value "$name" "$rest" "$dir"
+            _stow_sh_rc_words=("$name" "$REPLY")
+        else
+            _stow_sh_rc_words=("$name=$rest")
+        fi
+        return 0
+    fi
+
+    rest="${line#-}"
+    while [[ -n "$rest" && "$rest" != [[:space:]]* ]]; do
+        option="-${rest:0:1}"
+        rest="${rest:1}"
+        stow_sh::__refuse_rc_option "$option"
+        _stow_sh_rc_words+=("$option")
+        if [[ "$_STOW_SH_VALUE_SHORTS" == *"${option#-}"* ]]; then
+            stow_sh::__rc_value "$option" "${rest#"${rest%%[![:space:]]*}"}" "$dir"
+            _stow_sh_rc_words+=("$REPLY")
+            return 0
+        fi
+    done
+    if [[ -n "$rest" ]]; then
+        stow_sh::__option_error "Unexpected text after $name: '${rest#"${rest%%[![:space:]]*}"}'"
+        exit 1
+    fi
+    [[ "$name" != - ]] || _stow_sh_rc_words=(-)
+}
+
+# Exit with an error if .stowrc cannot hold an option.
+#
+# Usage: stow_sh::__refuse_rc_option option
+#   option — one spelling, without a value
+stow_sh::__refuse_rc_option() {
+    [[ " ${_STOW_SH_RC_REFUSED[*]} " == *" $1 "* ]] || return 0
+    stow_sh::__option_error "Option $1 is not allowed in this file"
+    exit 1
+}
+
+# Name .stowrc and each option that it gave, as a debug message.
+#
+# Usage: stow_sh::__log_stowrc
+stow_sh::__log_stowrc() {
+    [[ ${#_stow_sh_rc_lines[@]} -gt 0 ]] || return 0
+    local message dir="${_stow_sh_scanned_dir:-.}"
+    printf -v message '%s, ' "${_stow_sh_rc_lines[@]}"
+    message="Default options of '${dir%/}/.stowrc': ${message%, }"
+    [[ "$message" != *[[:cntrl:]]* ]] || printf -v message '%q' "$message"
+    stow_sh::log debug 1 "$message"
+}
+
+# Convert the value of an option of .stowrc: a target directory starts at the home
+# directory for "~" or "~/", and at the source directory if it is relative. Thus the
+# file means the same in each working directory. Other values stay as they are.
+#
+# Usage: stow_sh::__rc_value option value dir
+# Sets: REPLY
+stow_sh::__rc_value() {
+    REPLY="$2"
+    [[ "$1" == -t || "$1" == --target ]] || return 0
+    if [[ "$REPLY" == '~' || "$REPLY" == '~'/* ]]; then
+        if [[ -z "${HOME:-}" ]]; then
+            stow_sh::__option_error "Cannot expand '$REPLY': HOME is not set"
+            exit 1
+        fi
+        REPLY="$HOME${REPLY:1}"
+    elif [[ -n "$REPLY" && "$REPLY" != /* ]]; then
+        REPLY="${3%/}/$REPLY"
+    fi
+}
+
+# Parse the options of .stowrc and then the command-line arguments into module
+# state.
+#
+# A later option wins or adds to a list, so the command line overrides the file.
+# Packages before the first action flag are stowed. Auto-detects the git mode.
+# After parsing, discovers packages for the current action if none are given.
+#
+# Usage: stow_sh::parse_args "$@"
+stow_sh::parse_args() {
+    stow_sh::log debug 3 "parse_args() invoked with args: $*"
+    local -A explicit_ops=() flag_seen=()
+    local current_op=stow
+    local op
+
+    stow_sh::__scan_source_dir "$@"
+    if [[ "$_stow_sh_scanned_rc" == true ]]; then
+        stow_sh::__parse_stowrc "${_stow_sh_scanned_dir:-.}"
+    fi
+    stow_sh::__parse_options "$@"
+    stow_sh::__log_stowrc
 
     # --- Mutual exclusion checks ---
+    stow_sh::__check_exclusive_flags
     if [[ "$_stow_sh_force" == true && "$_stow_sh_adopt" == true ]]; then
         stow_sh::log error "--force and --adopt are mutually exclusive"
         exit 1
     fi
-    stow_sh::__reject_both "${flag_seen[git]:-}" "${flag_seen['no-git']:-}" "-g/--git and -G/--no-git"
-    stow_sh::__reject_both "${flag_seen[evict]:-}" "${flag_seen['no-evict']:-}" "--evict and --no-evict"
 
     if [[ -n "${explicit_ops[list]:-}" ]] \
         && [[ ${#explicit_ops[@]} -gt 1 || ${#_stow_sh_stow_packages[@]} -gt 0 ]]; then
