@@ -42,6 +42,20 @@ declare -a _stow_sh_stow_packages=()
 declare -a _stow_sh_unstow_targets=()
 declare -a _stow_sh_restow_targets=()
 
+# The operations that take packages, in the order in which the parser and the
+# path setup examine their lists.
+_stow_sh_ops=(stow unstow restow)
+
+# The canonical directory of each package of the run, whatever its operation.
+# setup_paths fills it.
+declare -ga _stow_sh_run_packages=()
+
+# Directory names that __discover_packages finds.
+declare -ga _stow_sh_discovered=()
+
+# The short options that take a value, as the next word or attached.
+readonly _STOW_SH_VALUE_SHORTS="dtiI"
+
 # Names for the reports: "operation:index" of a package in its list → name.
 # setup_paths fills it, because the lists hold canonical paths after it. The
 # path of a package that is a symlink does not end with the package name.
@@ -77,10 +91,10 @@ stow_sh::is_evict() { [[ "${_stow_sh_evict:-true}" == true ]]; }
 stow_sh::is_dotfiles() { [[ "${_stow_sh_dotfiles:-false}" == true ]]; }
 stow_sh::is_preflight() { [[ "${_stow_sh_preflight:-false}" == true ]]; }
 
-# Print usage information and exit.
+# Print the help text.
 #
-# Usage: stow_sh::usage <exit_code>
-stow_sh::usage() {
+# Usage: stow_sh::usage_text
+stow_sh::usage_text() {
     cat << HELPEOF
 
 stow.sh — a symlink manager for dotfiles
@@ -179,6 +193,13 @@ Examples:
 
 stow.sh version $STOW_SH_VERSION
 HELPEOF
+}
+
+# Print the help text and exit.
+#
+# Usage: stow_sh::usage exit_code
+stow_sh::usage() {
+    stow_sh::usage_text
     exit "$1"
 }
 
@@ -226,18 +247,28 @@ stow_sh::__try_regex() {
     [[ "" =~ $1 ]] 2> /dev/null
 }
 
-# Add a -i pattern, or exit with an error when bash cannot compile it.
+# Add the regex of an option to its list, or exit with an error when bash
+# cannot compile it.
 #
-# Usage: stow_sh::__add_ignore_regex pattern
-stow_sh::__add_ignore_regex() {
-    local status=0
-    stow_sh::__try_regex "$1" || status=$?
+# Usage: stow_sh::__add_regex label array_name pattern [anchored]
+#   label — kind of the pattern, for the messages
+#   array_name — state array that receives the regex
+#   anchored — the regex matches only at the start of a value
+stow_sh::__add_regex() {
+    local label="$1" pattern="$3" regex="$3" status=0
+    local -n _regexes="$2"
+    [[ "${4:-}" == anchored ]] && regex="^($pattern)"
+
+    # "a)|(b" compiles only inside the group of the anchor, and escapes it. The
+    # pattern as typed has to compile too.
+    stow_sh::__try_regex "$pattern" || status=$?
+    [[ $status -eq 2 ]] || { status=0 && stow_sh::__try_regex "$regex"; } || status=$?
     if [[ $status -eq 2 ]]; then
-        stow_sh::log error "Invalid ignore regex: '$1'"
+        stow_sh::log error "Invalid $label regex: '$pattern'"
         exit 1
     fi
-    _stow_sh_ignore+=("$1")
-    stow_sh::log debug 2 "Added ignore pattern: $1"
+    _regexes+=("$regex")
+    stow_sh::log debug 2 "Added $label pattern: $pattern"
 }
 
 # Exit with an error when both of two exclusive flags are given.
@@ -270,6 +301,25 @@ stow_sh::__resolve_source() {
     IFS= read -r -d '' _stow_sh_source < <(realpath -z -- "${_stow_sh_dir:-.}")
 }
 
+# Find the directories that are packages when the command line names none: the
+# visible subdirectories of a directory.
+#
+# Usage: stow_sh::__discover_packages dir
+# Sets: _stow_sh_discovered — directory names, empty if there are none
+stow_sh::__discover_packages() {
+    local name
+    _stow_sh_discovered=()
+    while IFS= read -r -d '' name; do
+        [[ "$name" == .* ]] && continue
+        # Under --dotfiles, a dot- directory is hidden content (→ .name),
+        # not a package. Skip it so a repo of only dotfiles self-stows.
+        if stow_sh::is_dotfiles && [[ "$name" == dot-* ]]; then
+            continue
+        fi
+        _stow_sh_discovered+=("$name")
+    done < <(find "$1" -mindepth 1 -maxdepth 1 -type d -printf '%f\0')
+}
+
 # Parse command-line arguments into module state.
 #
 # Handles short-flag expansion (e.g. -vvn → -v -v -n, -t/path), long options,
@@ -294,7 +344,7 @@ stow_sh::parse_args() {
             expanded_short_opts=()
             for ((i = 1; i < ${#1}; i++)); do
                 expanded_short_opts+=("-${1:i:1}")
-                if [[ "${1:i:1}" == [dtiI] && $((i + 1)) -lt ${#1} ]]; then
+                if [[ "$_STOW_SH_VALUE_SHORTS" == *"${1:i:1}"* && $((i + 1)) -lt ${#1} ]]; then
                     expanded_short_opts+=("${1:i+1}")
                     break
                 fi
@@ -364,12 +414,12 @@ stow_sh::parse_args() {
                 ;;
             -i | --ignore)
                 stow_sh::__require_value "$1" "${2:-}"
-                stow_sh::__add_ignore_regex "$2"
+                stow_sh::__add_regex ignore _stow_sh_ignore "$2"
                 shift 2
                 ;;
             --ignore=*)
                 stow_sh::__require_value --ignore "${1#*=}"
-                stow_sh::__add_ignore_regex "${1#*=}"
+                stow_sh::__add_regex ignore _stow_sh_ignore "${1#*=}"
                 shift
                 ;;
             -I | --ignore-glob)
@@ -489,7 +539,7 @@ stow_sh::parse_args() {
     # An action flag needs a package of its own once the command line names
     # any package. Without packages, discovery covers the current action.
     local package_count=0 empty_flag=""
-    for op in stow unstow restow; do
+    for op in "${_stow_sh_ops[@]}"; do
         stow_sh::__op_array "$op"
         local -n op_packages="$REPLY"
         package_count=$((package_count + ${#op_packages[@]}))
@@ -508,25 +558,15 @@ stow_sh::parse_args() {
         stow_sh::__resolve_source
         stow_sh::log debug 1 "No packages specified — discovering subdirs in $_stow_sh_source"
 
-        local -a discovered=()
-        local dir
-        while IFS= read -r -d '' dir; do
-            [[ "$dir" == .* ]] && continue
-            # Under --dotfiles, a dot- directory is hidden content (→ .name),
-            # not a package. Skip it so a repo of only dotfiles self-stows.
-            if stow_sh::is_dotfiles && [[ "$dir" == dot-* ]]; then
-                continue
-            fi
-            discovered+=("$dir")
-        done < <(find "$_stow_sh_source" -mindepth 1 -maxdepth 1 -type d -printf '%f\0')
+        stow_sh::__discover_packages "$_stow_sh_source"
 
         # Self-stow/unstow fallback: treat the source dir itself as the package
-        if [[ ${#discovered[@]} -eq 0 ]]; then
-            discovered+=(".")
+        if [[ ${#_stow_sh_discovered[@]} -eq 0 ]]; then
+            _stow_sh_discovered+=(".")
             stow_sh::log debug 1 "No subdirectories found — using self-stow/unstow mode (.)"
         fi
 
-        stow_sh::__add_packages "$current_op" "${discovered[@]}"
+        stow_sh::__add_packages "$current_op" "${_stow_sh_discovered[@]}"
     fi
 }
 
@@ -537,7 +577,7 @@ stow_sh::parse_args() {
 # A target inside the source or a package directory is an error.
 #
 # Usage: stow_sh::setup_paths
-# Sets: _stow_sh_package_names
+# Sets: _stow_sh_package_names, _stow_sh_run_packages
 stow_sh::setup_paths() {
     stow_sh::log debug 3 "setup_paths() with dir='$_stow_sh_dir' and target='$_stow_sh_target'"
 
@@ -556,7 +596,7 @@ stow_sh::setup_paths() {
 
     # Resolve package names to absolute paths
     local op pkg canonical name
-    for op in stow unstow restow; do
+    for op in "${_stow_sh_ops[@]}"; do
         stow_sh::__op_array "$op"
         local -n packages="$REPLY"
         local -a resolved=()
@@ -579,6 +619,9 @@ stow_sh::setup_paths() {
         done
         packages=("${resolved[@]}")
     done
+    # __find_fold_package takes the first package that fits a link, so the
+    # packages that the run links come first.
+    _stow_sh_run_packages=("${_stow_sh_stow_packages[@]}" "${_stow_sh_restow_targets[@]}" "${_stow_sh_unstow_targets[@]}")
 
     stow_sh::__check_target
 }
@@ -590,9 +633,14 @@ stow_sh::setup_paths() {
 #
 # Usage: stow_sh::__check_target
 stow_sh::__check_target() {
-    local dir
-    for dir in "$_stow_sh_source" "${_stow_sh_stow_packages[@]}" \
-        "${_stow_sh_unstow_targets[@]}" "${_stow_sh_restow_targets[@]}"; do
+    local dir op
+    local -a dirs=("$_stow_sh_source")
+    for op in "${_stow_sh_ops[@]}"; do
+        stow_sh::__op_array "$op"
+        local -n op_dirs="$REPLY"
+        dirs+=("${op_dirs[@]}")
+    done
+    for dir in "${dirs[@]}"; do
         if stow_sh::__is_within "$_stow_sh_target" "$dir"; then
             stow_sh::log error "Target directory '$_stow_sh_target' is inside the source or package directory '$dir'"
             exit 1

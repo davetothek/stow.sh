@@ -190,16 +190,25 @@ stow_sh::__build_git_ignored_set() {
         | git -C "$pkg_dir" check-ignore -z -n --verbose --stdin 2> /dev/null)
 }
 
+# Check if a value matches any regex of a list.
+#
+# Usage: stow_sh::__matches_any_regex value array_name
+# Returns: 0 on a match, 1 otherwise
+stow_sh::__matches_any_regex() {
+    local value="$1" regex
+    local -n _regexes="$2"
+    for regex in "${_regexes[@]}"; do
+        [[ "$value" =~ $regex ]] && return 0
+    done
+    return 1
+}
+
 # Check if a path matches any user-supplied regex ignore pattern (-i).
 #
 # Usage: stow_sh::match_regex_ignore path
 # Returns: 0 if matched (should ignore), 1 otherwise
 stow_sh::match_regex_ignore() {
-    local path="$1" pattern
-    for pattern in "${_stow_sh_ignore[@]}"; do
-        [[ "$path" =~ $pattern ]] && return 0
-    done
-    return 1
+    stow_sh::__matches_any_regex "$1" _stow_sh_ignore
 }
 
 # Check if a path matches any user-supplied glob ignore pattern (-I).

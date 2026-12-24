@@ -16,7 +16,7 @@
 # the package stays.
 #
 # Depends on: log.sh, args.sh (is_dry_run, is_force, is_adopt, is_evict, the
-#             source directory _stow_sh_source, and the package lists),
+#             source directory _stow_sh_source, and _stow_sh_run_packages),
 #             path.sh (parent, relative paths, ancestor walks, listings),
 #             conditions.sh (check_conditions, sanitize_path, has_annotation),
 #             dotfiles.sh (dotfiles_translate), resolve.sh (link paths, and
@@ -902,8 +902,8 @@ stow_sh::__drop_empty_unfolds() {
 stow_sh::__find_fold_package() {
     stow_sh::__is_in_source "$1" "$3" || return 1
 
-    # shellcheck disable=SC2154  # package lists, set by args.sh
-    local -a packages=("${_stow_sh_stow_packages[@]}" "${_stow_sh_restow_targets[@]}" "${_stow_sh_unstow_targets[@]}")
+    # shellcheck disable=SC2154  # set by setup_paths (args.sh)
+    local -a packages=("${_stow_sh_run_packages[@]}")
     local -a parents=()
     local dir="$1" package real_link
     while dir="${dir%/*}" && [[ "$dir" != "$_stow_sh_source" ]] && stow_sh::__is_in_source "$dir" "$3"; do
@@ -1282,8 +1282,8 @@ stow_sh::__load_outer_packages() {
     [[ "$_stow_sh_outer_loaded" == false ]] || return 0
     _stow_sh_outer_loaded=true
 
-    # shellcheck disable=SC2154  # package lists, set by args.sh
-    local -a candidates=("${_stow_sh_stow_packages[@]}" "${_stow_sh_unstow_targets[@]}" "${_stow_sh_restow_targets[@]}")
+    # shellcheck disable=SC2154  # set by setup_paths (args.sh)
+    local -a candidates=("${_stow_sh_run_packages[@]}")
     local entry
     stow_sh::__list_dir "$_stow_sh_source"
     # shellcheck disable=SC2154  # set by __list_dir (path.sh)
@@ -1483,13 +1483,33 @@ stow_sh::__clear_symlink() {
     fi
 
     stow_sh::__check_force "$link_path" "$target_dir" || return 1
+    stow_sh::__replace_link force "$link_path" "" " (was -> $existing_raw)" "$target_dir"
+}
+
+# Delete a symlink that occupies the link path of a target, and report it. The
+# caller decides that the symlink may go.
+#
+# Usage: stow_sh::__replace_link verb link_path dry_detail detail target_dir
+#   verb — first word of the report line
+#   dry_detail, detail — text after the link path in the report line of a
+#                        dry-run and of a real run
+# Returns: 0 if the link path is free, 1 if the deletion failed or would fail,
+#          2 on a dry-run
+stow_sh::__replace_link() {
+    local verb="$1" link_path="$2" dry_detail="$3" detail="$4" target_dir="$5"
+
     stow_sh::__parent_of "$link_path"
     stow_sh::__check_writable "$_stow_sh_parent" "$target_dir" || return 1
+    # A link that exists only as a claim of a dry-run has no cached content.
+    local content=""
+    if [[ -n "${_stow_sh_readlink_cache[$link_path]+set}" ]]; then
+        content=" -> '${_stow_sh_readlink_cache[$link_path]}'"
+    fi
     stow_sh::__run_op \
-        "remove conflicting symlink: '$link_path' -> '$existing_raw'" \
-        "force $link_path" \
+        "remove conflicting symlink: '$link_path'$content" \
+        "$verb $link_path$dry_detail" \
         "Removing conflicting symlink: '$link_path'" \
-        "+" "force $link_path (was -> $existing_raw)" \
+        "+" "$verb $link_path$detail" \
         stow_sh::__delete_link "$link_path"
 }
 
