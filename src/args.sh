@@ -169,7 +169,7 @@ Directories:
                             (default: current directory)
   -t, --target DIR, --target=DIR
                             Target directory for symlinks
-                            (default: parent of source directory)
+                            (default: parent of source directory).
                             It must not be, or lie inside, the source
                             directory or a package
 

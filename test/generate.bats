@@ -503,7 +503,7 @@ man_section() {
     local entry
     entry="$(man_section OPTIONS | grep -F -A 1 -e '\fB\-\-target\fR')"
     [ "${entry%%$'\n'*}" = '\fB\-t\fR, \fB\-\-target\fR \fIDIR\fR, \fB\-\-target=\fR\fIDIR\fR' ]
-    [ "${entry#*$'\n'}" = "Target directory for symlinks (default: parent of source directory) It must not be, or lie inside, the source directory or a package" ]
+    [ "${entry#*$'\n'}" = "Target directory for symlinks (default: parent of source directory). It must not be, or lie inside, the source directory or a package" ]
 }
 
 @test "man: names each XDG variable and each state of a list" {
