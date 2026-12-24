@@ -280,8 +280,22 @@ assert_canonical() {
     assert_canonical lexical ../f @/a/f
 }
 
+# Print the name of a GNU tool. A system with other coreutils can have the GNU
+# one under the prefix "gnu" (Ubuntu) or "g" (Homebrew, BSD).
+find_gnu() {
+    local name
+    for name in "$1" "gnu$1" "g$1"; do
+        if "$name" --version 2> /dev/null | grep -q 'GNU coreutils'; then
+            printf '%s' "$name"
+            return 0
+        fi
+    done
+    return 1
+}
+
 @test "__canonical_path agrees with GNU readlink and realpath" {
-    realpath -z -ms / > /dev/null 2>&1 && readlink -z -f / > /dev/null 2>&1 \
+    local gnu_readlink gnu_realpath expected
+    gnu_readlink="$(find_gnu readlink)" && gnu_realpath="$(find_gnu realpath)" \
         || skip "needs GNU realpath and readlink"
     canonical_tree
     local first second tail path
@@ -289,11 +303,11 @@ assert_canonical() {
         for second in "" b/. .. f; do
             for tail in "" /; do
                 path="$first/$second$tail"
-                IFS= read -r -d '' expected < <(readlink -z -f -- "$path") || expected=""
+                IFS= read -r -d '' expected < <("$gnu_readlink" -z -f -- "$path") || expected=""
                 assert_canonical parents "$path" "$expected"
-                IFS= read -r -d '' expected < <(realpath -z -m -- "$path")
+                IFS= read -r -d '' expected < <("$gnu_realpath" -z -m -- "$path")
                 assert_canonical missing "$path" "$expected"
-                IFS= read -r -d '' expected < <(realpath -z -ms -- "$path")
+                IFS= read -r -d '' expected < <("$gnu_realpath" -z -ms -- "$path")
                 assert_canonical lexical "$path" "$expected"
             done
         done
