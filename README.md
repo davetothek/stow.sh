@@ -52,8 +52,12 @@ directory has no subdirectories, the source directory is the package.
 | mise | `mise use -g "github:davetothek/stow.sh"` |
 | From source | `git clone https://github.com/davetothek/stow.sh.git && cd stow.sh && make install` |
 
-- **Requirements:** Bash 4.4 or later, GNU coreutils and GNU findutils. The git
+- **Requirements:** Bash 4.4 or later. No GNU tools are necessary. The git
   filter also needs git.
+- **macOS:** the Bash of macOS is too old. Install a new version with
+  `brew install bash`.
+- **FreeBSD:** the Makefile needs GNU make. Use `gmake install` to install from
+  source.
 - **Single file:** the file contains all the modules. Compare it with the
   `SHA256SUMS` file of the release.
 - **From source:** `make install` installs to `~/.local`. As root, it installs
