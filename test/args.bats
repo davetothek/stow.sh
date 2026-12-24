@@ -683,7 +683,7 @@ ops() {
     ln -s "$BATS_TEST_TMPDIR/outer" "$BATS_TEST_TMPDIR/s/pkg"
     parse_no_git -d "$BATS_TEST_TMPDIR/s" -L pkg
     stow_sh::setup_paths
-    [ "${_stow_sh_run_packages[*]}" = "$(realpath "$BATS_TEST_TMPDIR/outer")" ]
+    [ "${_stow_sh_run_packages[*]}" = "$(cd "$BATS_TEST_TMPDIR/outer" && pwd -P)" ]
     [ "${_stow_sh_package_names[list:0]}" = "pkg" ]
 
     _stow_sh_list_packages=(pkg)

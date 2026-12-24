@@ -6,10 +6,12 @@
 # Each test creates a fresh tmpdir with source/target dirs and runs the full
 # pipeline: parse → scan → filter → fold → stow/unstow.
 
+load helpers
+
 STOW_SH="$BATS_TEST_DIRNAME/../bin/stow.sh"
 
 setup() {
-    TEST_DIR="$(mktemp -d)"
+    TEST_DIR="$(make_temp_dir)"
     SOURCE_DIR="$TEST_DIR/dotfiles"
     TARGET_DIR="$TEST_DIR/home"
     mkdir -p "$SOURCE_DIR" "$TARGET_DIR"
@@ -2444,6 +2446,7 @@ assert_aborts_unchanged() {
 }
 
 @test "integration: the number of readlink processes does not grow with the links" {
+    require_batch_readlink
     mkdir -p "$SOURCE_DIR/pkg" "$TEST_DIR/shim"
     touch "$SOURCE_DIR"/pkg/f{1..40} "$SOURCE_DIR/pkg/-f"
     printf '#!/bin/sh\necho x >> "%s"\nexec "%s" "$@"\n' \
@@ -2559,8 +2562,8 @@ _fold_app() {
 # Print each path below the test directory with its type, link content, and
 # file content.
 _snapshot() {
-    (cd "$TEST_DIR" && find . -path '*/.git' -prune -o -printf '%p %y %l\n' | sort \
-        && find . -path '*/.git' -prune -o -type f -exec md5sum {} + | sort)
+    list_tree "$TEST_DIR"
+    (cd "$TEST_DIR" && find . -path '*/.git' -prune -o -type f -exec cksum {} + | sort)
 }
 
 @test "integration: no option creates a link in the source directory" {
@@ -2662,7 +2665,7 @@ _snapshot() {
             [ ! -L "$TARGET_DIR/tool" ]
             [ "$(readlink "$TARGET_DIR/tool/f")" = "../../dotfiles/pkg/tool/f" ]
             [ "$(cat "$TARGET_DIR/tool/g")" = "g" ]
-            [ -z "$(find "$TARGET_DIR" -xtype l)" ]
+            [ -z "$(find_dangling "$TARGET_DIR")" ]
             rm -rf "$SOURCE_DIR/pkg" "$TARGET_DIR"
             mkdir -p "$TARGET_DIR"
         done
@@ -2711,7 +2714,7 @@ _snapshot() {
                 echo "$shape $state $flag: $output"
                 [ "$status" -eq 0 ]
                 [ -z "$(find -L "$TARGET_DIR" -type f -exec grep -l '^c$' {} +)" ]
-                [ -z "$(find "$TARGET_DIR" -xtype l)" ]
+                [ -z "$(find_dangling "$TARGET_DIR")" ]
                 [ -n "$(find -L "$TARGET_DIR" -type f -exec grep -l '^a$' {} +)" ]
             done
         done
@@ -2991,7 +2994,7 @@ _snapshot() {
     cp -r "$BATS_TEST_DIRNAME/../bin" "$BATS_TEST_DIRNAME/../src" "$BATS_TEST_DIRNAME/../conditions.d" "$root/"
     # Each getter of the copy leaves a mark, then runs.
     while IFS= read -r name; do
-        sed -i "s|^$name() { |&echo $name >> '$TEST_DIR/calls'; |" "$root/src/args.sh"
+        sed -i.bak "s|^$name() { |&echo $name >> '$TEST_DIR/calls'; |" "$root/src/args.sh"
     done < <(grep -o '^stow_sh::get_[a-z_]*' "$root/src/args.sh")
     [ "$(grep -c "$TEST_DIR/calls" "$root/src/args.sh")" -gt 5 ]
     for name in a b c; do echo "$name" > "$SOURCE_DIR/$name/$name"; done
@@ -3020,7 +3023,7 @@ _fold_shared() {
 @test "integration: a fold point of another package splits in each mode" {
     local mode op src_before before
     _fold_shared
-    src_before="$(find "$SOURCE_DIR" -printf '%P %y %l\n' | sort)"
+    src_before="$(list_tree "$SOURCE_DIR")"
 
     for op in -S -R; do
         for mode in "" --force --adopt; do
@@ -3042,7 +3045,7 @@ _fold_shared() {
             [ "$(readlink "$TARGET_DIR/app/a")" = "../../dotfiles/a/app/a" ]
             [ "$(readlink "$TARGET_DIR/app/sub")" = "../../dotfiles/a/app/sub" ]
             [ "$(cat "$TARGET_DIR/app/b" "$TARGET_DIR/app/both/a" "$TARGET_DIR/app/both/b")" = $'b\na\nb' ]
-            [ "$(find "$SOURCE_DIR" -printf '%P %y %l\n' | sort)" = "$src_before" ]
+            [ "$(list_tree "$SOURCE_DIR")" = "$src_before" ]
         done
     done
 }
@@ -3050,7 +3053,7 @@ _fold_shared() {
 @test "integration: an unstow after a split leaves the links of the other package" {
     _fold_shared
     "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -S b
-    cp -a "$TARGET_DIR" "$TEST_DIR/split"
+    cp -RP "$TARGET_DIR" "$TEST_DIR/split"
 
     run "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -D a
     [ "$status" -eq 0 ]
@@ -3065,7 +3068,7 @@ _fold_shared() {
     run "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -D b
     [ "$status" -eq 0 ]
     [ "$(cat "$TARGET_DIR/app/a" "$TARGET_DIR/app/both/a" "$TARGET_DIR/app/sub/a")" = $'a\na\na' ]
-    [ -z "$(find "$TARGET_DIR" -xtype l)" ]
+    [ -z "$(find_dangling "$TARGET_DIR")" ]
     run "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -D a
     [ "$status" -eq 0 ]
     [ -z "$(ls -A "$TARGET_DIR")" ]
@@ -3258,7 +3261,7 @@ _fold_shared() {
         # shellcheck disable=SC2086
         run "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -D $names
         [ "$status" -eq 0 ]
-        [ "$(find "$TARGET_DIR" -mindepth 1 -printf '%P\n' | sort)" = $'e\ne/user' ]
+        [ "$(cd "$TARGET_DIR" && find . -mindepth 1 | sort)" = $'./e\n./e/user' ]
         "$STOW_SH" -G --no-xdg -d "$SOURCE_DIR" -t "$TARGET_DIR" -S b
     done
 
@@ -3536,7 +3539,7 @@ _fold_shared() {
         # shellcheck disable=SC2086
         run "$STOW_SH" -d "$SOURCE_DIR" -t "$TARGET_DIR" $op
         [ "$status" -eq 0 ]
-        [ -z "$(find "$TEST_DIR/ext" -xtype l)" ]
+        [ -z "$(find_dangling "$TEST_DIR/ext")" ]
         [ "$(cat "$TARGET_DIR/.config/up/d/"{f,e/f,e/state})" = $'a\na\nstate' ]
         [ ! -e "$SOURCE_DIR/a/.config/up/d/e/state" ]
     done

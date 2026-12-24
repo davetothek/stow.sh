@@ -5,10 +5,12 @@
 # Tests for list.sh — the list action (-L), run through the bin/stow.sh
 # entrypoint. Each test has its own source, target and home directory.
 
+load helpers
+
 STOW_SH="$BATS_TEST_DIRNAME/../bin/stow.sh"
 
 setup() {
-    TEST_DIR="$(cd "$(mktemp -d)" && pwd -P)"
+    TEST_DIR="$(make_temp_dir)"
     SOURCE_DIR="$TEST_DIR/dotfiles"
     TARGET_DIR="$TEST_DIR/home"
     PKG="$SOURCE_DIR/pkg"
@@ -40,7 +42,7 @@ stow() {
 # Print each path below the test directory with its type, mode, owner, times and
 # link text, and the checksum of each file.
 snapshot() {
-    find "$TEST_DIR" -printf '%p|%y|%m|%u|%n|%T@|%C@|%s|%l\n' | LC_ALL=C sort
+    list_metadata "$TEST_DIR"
     find "$TEST_DIR" -type f -exec cksum {} + | LC_ALL=C sort
 }
 

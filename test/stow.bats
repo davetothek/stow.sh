@@ -2,6 +2,8 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2025 David Kristiansen
 
+load helpers
+
 # Tests for src/stow.sh — stow_package and unstow_package
 
 setup() {
@@ -21,7 +23,7 @@ setup() {
     stow_sh::load_condition_plugins
 
     # Create a tmpdir for each test
-    TEST_DIR="$(mktemp -d)"
+    TEST_DIR="$(make_temp_dir)"
     PKG_DIR="$TEST_DIR/source/mypkg"
     TARGET_DIR="$TEST_DIR/target"
     mkdir -p "$PKG_DIR" "$TARGET_DIR"
