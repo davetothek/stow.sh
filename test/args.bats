@@ -726,6 +726,7 @@ ops() {
     run stow_sh::setup_paths
     [ "$status" -eq 1 ]
     [[ "$output" == *"Cannot resolve the directory '$BATS_TEST_TMPDIR/missing/t'"* ]]
+}
 
 # --- __scan_source_dir ---
 
