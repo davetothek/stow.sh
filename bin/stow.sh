@@ -8,7 +8,10 @@
 # orchestrator. This file is the user-facing command; it should be
 # symlinked or added to $PATH.
 #
-# No dependencies (bootstraps STOW_ROOT for all other modules).
+# The syntax must be valid in Bash 3.2, so that version.sh can print its message
+# there.
+#
+# Depends on: version.sh (the check of the Bash version)
 
 set -euo pipefail
 
@@ -21,5 +24,7 @@ while [[ -L "$script" ]]; do
     script="$link"
 done
 STOW_ROOT="$(cd -P "${script%/*}/.." && pwd)"
+
+source "$STOW_ROOT/src/version.sh"
 
 exec "${STOW_ROOT}/src/main.sh" "$@"

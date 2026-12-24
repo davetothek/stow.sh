@@ -18,7 +18,8 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 OUT="${1:-$ROOT/dist/stow.sh}"
 
 # The module load order is the source block of src/main.sh: every function
-# must be defined before main.sh's logic (appended last) calls it.
+# must be defined before main.sh's logic (appended last) calls it. version.sh is
+# the first module, so its check of the Bash version runs at the top of the bundle.
 # The '$ROOT' in the sed pattern is a literal to match in main.sh, not a
 # variable to expand — single quotes are intentional.
 # shellcheck disable=SC2016

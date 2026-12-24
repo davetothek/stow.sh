@@ -17,7 +17,8 @@ set -euo pipefail
 ROOT="${STOW_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
 export STOW_ROOT="$ROOT"
 
-# Source all required modules
+# Source all required modules. version.sh comes first, because it stops a Bash
+# that is older than 4.4 before a later module uses its syntax.
 source "$ROOT/src/version.sh"
 source "$ROOT/src/log.sh"
 source "$ROOT/src/path.sh"
