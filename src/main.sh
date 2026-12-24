@@ -10,7 +10,7 @@
 #
 # Depends on: version.sh, log.sh, args.sh, conditions.sh, filter.sh,
 #             scan.sh, fold.sh, xdg.sh, dotfiles.sh, resolve.sh, stow.sh,
-#             list.sh
+#             list.sh, generate.sh
 
 set -euo pipefail
 
@@ -32,6 +32,7 @@ source "$ROOT/src/dotfiles.sh"
 source "$ROOT/src/resolve.sh"
 source "$ROOT/src/stow.sh"
 source "$ROOT/src/list.sh"
+source "$ROOT/src/generate.sh"
 
 # Load condition plugins (built-ins + user overrides)
 stow_sh::load_condition_plugins
@@ -130,7 +131,15 @@ stow_sh::__apply_operations() {
 }
 
 # Top-level entry point: parse → setup → resolve → stow/unstow/restow, or list.
+#
+# A completion script calls it with --complete-packages as the first argument. The
+# words after it are an unfinished command line, so parse_args does not read them.
 main() {
+    if [[ "${1:-}" == --complete-packages ]]; then
+        stow_sh::complete_packages "${@:2}"
+        return 0
+    fi
+
     stow_sh::parse_args "$@"
     stow_sh::log_setup "$_stow_sh_color_mode" "$_stow_sh_debug_level"
     stow_sh::log debug 3 "Raw args: $*"

@@ -18,6 +18,9 @@ stow.sh is [GNU Stow](https://www.gnu.org/software/stow/) in Bash, with more fun
 <!--toc:start-->
 - [What it does](#what-it-does)
 - [Install](#install)
+  - [Shell completion](#shell-completion)
+  - [Man page](#man-page)
+  - [Build files](#build-files)
 - [Quick start](#quick-start)
 - [Features](#features)
 - [Documentation](#documentation)
@@ -62,6 +65,41 @@ directory has no subdirectories, the source directory is the package.
   `SHA256SUMS` file of the release.
 - **From source:** `make install` installs to `~/.local`. As root, it installs
   to `/usr/local`. `make uninstall` removes the installation.
+
+### Shell completion
+
+stow.sh completes its options, directories and package names in bash, zsh and
+fish. `make install` installs the completion scripts.
+
+- **bash:** the bash-completion package loads the script. Without that package,
+  add `source <(stow.sh --completion bash)` to `~/.bashrc`.
+- **zsh:** for an install in `~/.local`, add this line to `~/.zshrc` before
+  `compinit`: `fpath+=(~/.local/share/zsh/site-functions)`
+- **fish:** fish loads the script without a change to your configuration.
+
+With the single file or with mise, stow.sh prints the script for your shell:
+
+```bash
+source <(stow.sh --completion bash)                   # bash: add it to ~/.bashrc
+stow.sh --completion zsh > "${fpath[1]}/_stow.sh"     # zsh
+stow.sh --completion fish > ~/.config/fish/completions/stow.sh.fish
+```
+
+### Man page
+
+`make install` installs the page for `man stow.sh`. With the single file or with
+mise, stow.sh prints the page:
+
+```bash
+mkdir -p ~/.local/share/man/man1
+stow.sh --man > ~/.local/share/man/man1/stow.sh.1
+```
+
+### Build files
+
+`make install` writes files to `dist/` before it installs them. With `sudo`, that
+directory can then belong to root. To prevent this, build the files first:
+`make completions man && sudo make install`.
 
 ## Quick start
 
@@ -114,7 +152,8 @@ stow.sh uses the same model and the same primary flags as GNU Stow. See
 
 The full guide is in [docs/](docs/README.md). It gives all the options, the
 ignore rules, the conditions, directory folding, and the comparison with GNU
-Stow. `stow.sh --help` prints the list of options.
+Stow. `stow.sh --help` prints the list of options. `man stow.sh` shows the same
+list, the exit status and the files.
 
 ## Contributing
 
