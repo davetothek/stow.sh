@@ -4464,3 +4464,176 @@ b" ]
     [ "$(cat "$TARGET_DIR/x")" = a ]
     [ -f "$SOURCE_DIR/b/x/f" ]
 }
+
+# ============================================================
+# .stowrc
+# ============================================================
+
+# Write the .stowrc file of the source directory, one line for each argument. HOME
+# is the target directory.
+_stowrc() {
+    printf '%s\n' "$@" > "$SOURCE_DIR/.stowrc"
+    export HOME="$TARGET_DIR"
+    unset XDG_CONFIG_HOME XDG_DATA_HOME XDG_STATE_HOME XDG_CACHE_HOME XDG_BIN_HOME XDG_RUNTIME_DIR
+}
+
+@test "integration: .stowrc gives the target and the options of a run" {
+    _package a dot-config/app/rc
+    _stowrc "# my options" "--target ~" --dotfiles --no-git
+    "$STOW_SH" -d "$SOURCE_DIR" a 2> "$TEST_DIR/log"
+    [ ! -s "$TEST_DIR/log" ]
+    [ -L "$TARGET_DIR/.config" ]
+    [ "$(cat "$TARGET_DIR/.config/app/rc")" = a ]
+
+    # The other actions use the same options.
+    run "$STOW_SH" -d "$SOURCE_DIR" -L
+    [ "$output" = "folded"$'\t'"a"$'\t'"$(cd "$TARGET_DIR" && pwd -P)/.config/app/rc"$'\t'"via $(cd "$TARGET_DIR" && pwd -P)/.config" ]
+    "$STOW_SH" -d "$SOURCE_DIR" -D a
+    [ ! -L "$TARGET_DIR/.config" ]
+}
+
+@test "integration: .stowrc is read from each spelling of the source directory" {
+    local -a spellings=("-d dotfiles" "-ddotfiles" "-Gd dotfiles" "--dir dotfiles" "--dir=dotfiles" "-d home -d dotfiles")
+    local spelling
+    _package a f
+    _stowrc "--target=~" -G
+    cd "$TEST_DIR"
+    for spelling in "${spellings[@]}"; do
+        # shellcheck disable=SC2086
+        "$STOW_SH" $spelling a
+        [ -L "$TARGET_DIR/f" ]
+        rm "$TARGET_DIR/f"
+    done
+    cd "$SOURCE_DIR"
+    "$STOW_SH" a
+    [ -L "$TARGET_DIR/f" ]
+}
+
+@test "integration: .stowrc is read only from the source directory" {
+    local dir
+    _package a f
+    _package tools/b g
+    _stowrc
+    rm "$SOURCE_DIR/.stowrc"
+    mkdir "$TEST_DIR/cwd"
+    for dir in "$HOME" "$TEST_DIR" "$SOURCE_DIR/a" "$SOURCE_DIR/tools" "$TEST_DIR/cwd"; do
+        echo --bogus > "$dir/.stowrc"
+    done
+    cd "$TEST_DIR/cwd"
+    _stow a tools/b
+    [ -L "$TARGET_DIR/f" ]
+    [ -L "$TARGET_DIR/g" ]
+}
+
+@test "integration: a source directory with a newline has a .stowrc" {
+    local dir="$TEST_DIR/new"$'\n'
+    mkdir -p "$dir/a"
+    echo a > "$dir/a/f"
+    _stowrc
+    printf '%s\n' "--target ~" -G > "$dir/.stowrc"
+    "$STOW_SH" -d "$dir" a
+    [ "$(cat "$TARGET_DIR/f")" = a ]
+}
+
+@test "integration: a relative target of .stowrc does not depend on the current directory" {
+    _package a f
+    _stowrc "--target ../home" -G
+    (cd / && "$STOW_SH" -d "$SOURCE_DIR" a)
+    [ -L "$TARGET_DIR/f" ]
+    # A variable is a name, so the target is a path in the source directory.
+    mkdir "$SOURCE_DIR/\$HOME"
+    _stowrc '--target $HOME' -G
+    run "$STOW_SH" -d "$SOURCE_DIR" a
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"is inside the source or package directory"* ]]
+}
+
+@test "integration: an option that .stowrc cannot hold stops the run before a change" {
+    local line
+    _package a f
+    echo "user" > "$TARGET_DIR/f"
+    for line in --force -f -vf -nf --adopt "-S a" -D -vD "-R a" -d/ "-d /" "--dir=/" -- --bogus a; do
+        _stowrc "" "$line"
+        _stow_refused "$SOURCE_DIR/.stowrc:2: " a
+    done
+    [ "$(cat "$TARGET_DIR/f")" = user ]
+}
+
+@test "integration: nothing in .stowrc is executed" {
+    local line
+    _package a f
+    cd "$TEST_DIR"
+    for line in '--target=$(touch marker)' '--target=`touch marker`' '--ignore=$(touch marker)' \
+        '--ignore-glob x[$(touch marker)]' '--defer=a[$(touch marker)]' '--verbose=x[$(touch marker)]' \
+        '--color=$(touch marker)' '$(touch marker)' '-v; touch marker' '--$(touch marker)' \
+        '--dotfiles | touch marker'; do
+        _stowrc "$line"
+        run "$STOW_SH" -G -vvv -n -d "$SOURCE_DIR" a
+        [ -z "$(find "$TEST_DIR" -name '*marker*')" ]
+    done
+}
+
+@test "integration: --no-stowrc ignores the file" {
+    _package a f
+    _stowrc --bogus
+    _stow_refused ".stowrc:1: Unknown option: --bogus" a
+    _stow_predicted --no-stowrc a
+    [ -L "$TARGET_DIR/f" ]
+}
+
+@test "integration: -v names the options of .stowrc, and -n shows the target" {
+    _package a f
+    _stowrc "--target ~" "# comment" -G
+    "$STOW_SH" -n -v -d "$SOURCE_DIR" a 2> "$TEST_DIR/log" | grep -F "? WOULD link $TARGET_DIR/f -> "
+    [ "$(grep -F .stowrc "$TEST_DIR/log")" = "[DEB] Default options of '$SOURCE_DIR/.stowrc': --target ~, -G" ]
+    "$STOW_SH" -n -d "$SOURCE_DIR" a 2> "$TEST_DIR/log" | grep -F "? WOULD link $TARGET_DIR/f -> "
+    [ ! -s "$TEST_DIR/log" ]
+}
+
+@test "integration: .stowrc at the package root is not stowed, a deeper one is" {
+    _package a .stowrc f sub/.stowrc sub/g
+    _stow_predicted a
+    [ ! -e "$TARGET_DIR/.stowrc" ]
+    [ -L "$TARGET_DIR/f" ]
+    # The directory beside the file folds.
+    [ -L "$TARGET_DIR/sub" ]
+    [ -f "$TARGET_DIR/sub/.stowrc" ]
+    run _stow -L a
+    [ "$status" -eq 0 ]
+    [ "$(wc -l <<< "$output")" -eq 3 ]
+    [[ "$output" != *"/home/.stowrc"* ]]
+}
+
+@test "integration: .stowrc is not stowed in self-stow mode" {
+    echo x > "$SOURCE_DIR/f"
+    _stowrc -G "--target ~"
+    cd "$SOURCE_DIR"
+    run "$STOW_SH"
+    [ "$status" -eq 0 ]
+    [ -L "$TARGET_DIR/f" ]
+    [ ! -e "$TARGET_DIR/.stowrc" ]
+}
+
+@test "integration: --defer in .stowrc applies to each restow" {
+    _package a rc
+    _package b rc
+    _stow a
+    _stow --override=rc b
+    _stow_refused "link" -R a
+    _stowrc --defer=rc
+    _stow_predicted -R a
+    [ "$(cat "$TARGET_DIR/rc")" = b ]
+}
+
+@test "integration: the bundle reads .stowrc" {
+    local bundle="$BATS_TEST_TMPDIR/stow.sh"
+    "$BATS_TEST_DIRNAME/../scripts/bundle.sh" "$bundle"
+    _package a f
+    _stowrc "--target ~" -G
+    "$bundle" -d "$SOURCE_DIR" a
+    [ -L "$TARGET_DIR/f" ]
+    _stowrc --force
+    run "$bundle" -d "$SOURCE_DIR" a
+    [ "$status" -eq 1 ]
+    [ "$output" = "[ERR] $SOURCE_DIR/.stowrc:1: Option --force is not allowed in this file" ]
+}

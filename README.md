@@ -137,6 +137,8 @@ file. If it finds a conflict, it stops and changes nothing.
   directory.
 - **[Dotfiles mode](docs/dotfiles.md):** with `--dotfiles`, you keep
   `dot-bashrc` in the repository, and stow.sh links it as `.bashrc`.
+- **[Default options](docs/usage.md#default-options-stowrc):** a `.stowrc` file in
+  the source directory holds the options that you use in each run.
 - **[Safe operation](docs/usage.md#conflicts):** stow.sh does not replace your
   files unless you use `--force` or `--adopt`. `-n` shows each change before
   you make it.

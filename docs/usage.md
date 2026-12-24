@@ -16,6 +16,7 @@ Directories:
   -t, --target DIR, --target=DIR
                               Target directory (default: parent of source);
                               not the source or a package, nor inside one
+  --no-stowrc                 Do not read the .stowrc file of the source
 
 Filtering:
   -g, --git / -G, --no-git    Honour .gitignore (default: on inside a git repo)
@@ -55,6 +56,69 @@ Output:
   the next word or after `=`: `--defer=REGEX`.
 - A regex that is not correct is an error.
 
+## Default options (.stowrc)
+
+A `.stowrc` file holds the options that stow.sh uses in each run. Put it in the
+source directory. This is an example:
+
+```
+# ~/dotfiles/.stowrc
+--target ~
+--dotfiles
+--ignore-glob *.md
+--defer=\.config/app
+```
+
+stow.sh reads the file only from the source directory. That is the directory of
+`-d`, or the current directory. It reads no `.stowrc` file from your home
+directory or from a package.
+
+These rules apply to the file:
+
+- Each line holds one option: `--option`, `--option=VALUE` or `--option VALUE`.
+- You can also use the short options: `-t ~`.
+- stow.sh ignores empty lines and lines that start with `#`.
+- stow.sh ignores spaces at the start and at the end of a line.
+- The value is the rest of the line. Do not use quotes.
+- stow.sh does not expand variables, commands or patterns in the file.
+- In the value of `--target`, a `~` at the start is your home directory. `~user` is
+  not a home directory.
+- A relative `--target` starts at the source directory, not at the current directory.
+- An option that is not correct is an error. The message gives the file and the line.
+
+stow.sh applies the options of the file first, then the options of the command line:
+
+- For an option with one value, the command line wins. Examples are `--target` and
+  `--color`.
+- The command line also wins for these pairs: `--git` and `--no-git`, `--evict` and
+  `--no-evict`.
+- `-i`, `-I`, `--defer` and `--override` add their patterns to the patterns of the
+  file.
+- `-v` raises the level of the file. `--verbose=N` replaces it.
+- Some options have no opposite option: `--dotfiles`, `--no-folding`, `--no-xdg` and
+  `-n`. The command line cannot stop them.
+- If `--defer` in the file and `--override` on the command line match one path,
+  `--defer` applies.
+
+Use `--no-stowrc` to run stow.sh without the file. You must then type each option
+that you need.
+
+The file cannot hold these options:
+
+- an action or a package: `-S`, `-D`, `-R`, `-L`
+- `-d`, because the source directory gives the location of the file
+- `-f` and `--adopt`, because they replace or move your files
+- `--no-stowrc`, `--help`, `--version`, `--completion` and `--man`
+
+`--help`, `--version`, `--completion` and `--man` do not read the file.
+
+The file can come with a repository of another person. Its `--target` sets the
+location of the links. Use `-n -v` before the first run. `-v` shows the options of the
+file, and `-n` shows the path of each link.
+
+stow.sh never stows a `.stowrc` file at the top level of a package. It stows a
+`.stowrc` file in a subdirectory of a package.
+
 ## Man page
 
 `man stow.sh` shows the options, the exit status and the files, if you installed
@@ -86,6 +150,8 @@ These rules apply to the package names:
 
 - stow.sh reads them from the source directory. That is the directory of `-d`, or
   the current directory.
+- With `--dotfiles`, also in [`.stowrc`](#default-options-stowrc), the directories
+  whose names start with `dot-` are not packages.
 - Write `-d` before the package name. The script does not read the words after the
   cursor.
 - If the word has a `/`, the script completes the directories one level down:
@@ -176,7 +242,8 @@ the package, the link path, and usually a detail.
 | `ignored` | A filter removes the file, but the file is at the target |
 
 - Give the options that you use for the stow: `-d`, `-t`, `--dotfiles` and the
-  filter options. They change the result.
+  filter options. They change the result. stow.sh also reads
+  [`.stowrc`](#default-options-stowrc) for a list.
 - The options for folding and for conflicts have no effect on a list.
 - A list does not find all conflicts. Use `-n` to examine a stow before you do it.
 - stow.sh prints no record for an ignored file that is not at the target.
@@ -277,7 +344,9 @@ stow.sh must know that the link belongs to a package. It knows this for each
 package in the run and for each package at the top level of the source directory.
 A hidden directory, or a package at a deeper level, must be in the run.
 
-stow.sh does not record the options. Thus these results apply to the next runs:
+stow.sh does not record the options. Put an option that you need in each run in
+[`.stowrc`](#default-options-stowrc). Without it, these results apply to the next
+runs:
 
 - `-R` of the package that lost the path is a conflict. Give one of the options
   again.

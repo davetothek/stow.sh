@@ -67,7 +67,9 @@ stow_sh::reset_stowignore() {
 
 # Check if a path matches any .stowignore glob pattern.
 #
-# Also always excludes .stowignore itself.
+# Also always excludes .stowignore itself, and .stowrc at the package root, which
+# holds options of stow.sh if the package is the source directory. A deeper .stowrc
+# is package content.
 #
 # Matching rules: a pattern is checked against the path and every ancestor
 # directory, so ".github" excludes ".github/CODEOWNERS" and "src/lib" excludes
@@ -84,8 +86,7 @@ stow_sh::reset_stowignore() {
 stow_sh::match_stowignore() {
     local path="$1"
 
-    # Always exclude the .stowignore file itself
-    if [[ "${path##*/}" == ".stowignore" ]]; then
+    if [[ "${path##*/}" == ".stowignore" || "$path" == ".stowrc" ]]; then
         return 0
     fi
 

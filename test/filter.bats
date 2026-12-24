@@ -684,3 +684,16 @@ EOF
   [ "${result[1]}" = $'a.one\nb' ]
   [ "${result[2]}" = $'\nkeep/x' ]
 }
+
+@test "stow_sh::match_stowignore excludes .stowrc only at the package root" {
+  source "$BATS_TEST_DIRNAME/../src/log.sh"
+  source "$BATS_TEST_DIRNAME/../src/filter.sh"
+
+  run stow_sh::match_stowignore ".stowrc"
+  [ "$status" -eq 0 ]
+  local path
+  for path in "sub/.stowrc" ".stowrc/file" "dot-stowrc" ".stowrc.bak"; do
+    run stow_sh::match_stowignore "$path"
+    [ "$status" -eq 1 ]
+  done
+}

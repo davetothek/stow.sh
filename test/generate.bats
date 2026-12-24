@@ -635,3 +635,60 @@ mode_of() {
     [ ! -e "$TEST_DIR/root/usr/share/bash-completion" ]
     [ -f "$TEST_DIR/root/usr/share/zsh/site-functions/_stow.sh" ]
 }
+
+# --- .stowrc ---
+
+@test "complete-packages: --dotfiles in .stowrc hides the dot- directories" {
+    echo --dotfiles > "$SOURCE_DIR/.stowrc"
+    local hidden="bash|my pkg|tools|vim|"
+    [ "$(packages -d "$SOURCE_DIR" "")" = "$hidden" ]
+    [ "$(packages --no-stowrc -d "$SOURCE_DIR" "")" = "bash|dot-config|my pkg|tools|vim|" ]
+    cd "$SOURCE_DIR"
+    [ "$(packages "")" = "$hidden" ]
+    mkdir "$HOME/dots"
+    cp -R "$SOURCE_DIR/." "$HOME/dots"
+    [ "$(packages -d '~/dots' "")" = "$hidden" ]
+    # The file belongs to the source directory, not to the directory of the word.
+    mkdir "$SOURCE_DIR/tools/dot-x"
+    [ "$(packages tools/)" = "tools/git|tools/vim|" ]
+}
+
+@test "complete-packages: a .stowrc with an error has no effect and gives no message" {
+    local line
+    cd "$SOURCE_DIR"
+    for line in --force --bogus vim --target "--ignore [" --help --version --man \
+        "--completion bash" "--verbose=5" '--target=$(touch marker)'; do
+        printf '%s\n' "--no-xdg" "$line" > .stowrc
+        run --separate-stderr "$STOW_SH" --complete-packages ""
+        echo "line: $line, output: $output, stderr: $stderr"
+        [ "$status" -eq 0 ]
+        [ "${#lines[@]}" -eq 5 ]
+        [ -z "$stderr" ]
+    done
+    printf '%s\n' --dotfiles --force > .stowrc
+    [ "$(packages "")" = "bash|dot-config|my pkg|tools|vim|" ]
+    rm .stowrc
+    mkdir .stowrc
+    [ "$(packages "")" = "bash|dot-config|my pkg|tools|vim|" ]
+    [ ! -e marker ]
+}
+
+@test "stowrc: the informational options work with a .stowrc that has an error" {
+    local option
+    echo --bogus > "$SOURCE_DIR/.stowrc"
+    cd "$SOURCE_DIR"
+    for option in -h -vh --help --version --man "--completion bash" --completion=bash; do
+        # shellcheck disable=SC2086
+        run --separate-stderr "$STOW_SH" $option
+        echo "option: $option"
+        [ "$status" -eq 0 ]
+        [ -n "$output" ]
+        [ -z "$stderr" ]
+    done
+    run "$STOW_SH" -n vim
+    [ "$status" -eq 1 ]
+}
+
+@test "man: names the .stowrc file" {
+    man_section FILES | grep -q -x -F '\fISOURCE\fR/.stowrc'
+}
