@@ -4665,3 +4665,13 @@ _stowrc() {
     [ "$(grep -c "Its files stay in the package at '$SOURCE_DIR/a/d'" <<< "$output")" -eq 1 ]
     [ "$(cat "$SOURCE_DIR/a/d/state")" = state ]
 }
+
+@test "integration: a variant for each host, and no file for another user" {
+    local host
+    host="$(uname -n)"
+    _package a "rc##host.$host" "rc##!host.$host" "key##user.no-such-user" "bin##arch.no-such-arch"
+    _stow_predicted a
+    [ "$(readlink "$TARGET_DIR/rc")" = "../dotfiles/a/rc##host.$host" ]
+    [ ! -e "$TARGET_DIR/key" ]
+    [ ! -e "$TARGET_DIR/bin" ]
+}

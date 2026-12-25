@@ -142,6 +142,16 @@ stow_sh::sanitize_path() {
 
 # --- Condition Evaluation ---
 
+# Join the words of a condition with dots. __eval_condition_string splits the text
+# after the type at each dot, and a name such as "host.example.com" has dots.
+#
+# Usage: stow_sh::__join_words "$@"
+# Sets: REPLY
+stow_sh::__join_words() {
+    local IFS=.
+    REPLY="$*"
+}
+
 # Evaluate a single condition string (comma-separated conditions from one
 # ## annotation). Each condition is looked up as a plugin function and called.
 # Negation (!) inverts the expected result.

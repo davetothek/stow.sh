@@ -130,8 +130,9 @@ file. If it finds a conflict, it stops and changes nothing.
 
 - **[Conditional files](docs/conditions.md):** stow.sh links
   `.bashrc##shell.bash` as `.bashrc` only when the shell is bash. Conditions
-  are available for the operating system, the shell, installed programs,
-  containers, WSL, and laptop or desktop computers. You can also add your own.
+  are available for the computer, the user, the operating system, the processor,
+  the shell, installed programs, containers, WSL, and laptop or desktop
+  computers. You can also add your own.
 - **[Ignored files](docs/ignoring.md):** each package can have a `.stowignore`
   file. stow.sh also obeys your `.gitignore` rules. For one run, use `-i`
   (regex) or `-I` (glob).

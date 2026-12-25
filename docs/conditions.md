@@ -20,6 +20,7 @@ Examples:
 
 ```
 .bashrc##shell.bash           # only when the shell is bash
+.gitconfig##host.work-laptop  # only on that computer
 .config/sway##wm.sway/        # the full directory, only if sway is installed
 .config/systemd##!container   # not in a container
 monitors.xml##desktop         # desktop computers only
@@ -37,6 +38,9 @@ zsh, stow.sh skips the directory.
 |-----------|-----------|---------|
 | `os.<name>` | The operating system has that name | `file##os.arch` |
 | `os-like.<name>` | The operating system is that one, or comes from it | `file##os-like.debian` |
+| `host.<name>` | The computer has that name | `file##host.thor` |
+| `user.<name>` | That user runs stow.sh | `file##user.alice` |
+| `arch.<name>` | The processor has that architecture | `file##arch.arm64` |
 | `shell.<name>` | The last part of `$SHELL` is that name | `file##shell.zsh` |
 | `exe.<name>` | That program is in `$PATH` | `file##exe.nvim` |
 | `wm.<name>` | The same as `exe` | `file##wm.sway` |
@@ -59,14 +63,26 @@ Notes on `os` and `os-like`:
   variants of one file, use one level only: the kernel, the family, or the
   distribution. Two variants that are true at the same time are a conflict.
 
+Notes on `host`, `user` and `arch`:
+
+- `host.<name>` is true for the full name from `uname -n`, and for the part before
+  the first dot. Capital and small letters are the same. On macOS, the local host
+  name also matches, because a network can change the other name.
+- `user.<name>` uses `id -un`. Under `sudo`, the user is `root`. Capital and small
+  letters are different.
+- `arch.<name>` uses `uname -m`. `arm64` is the same as `aarch64`, and `amd64` is the
+  same as `x86_64`. On a Mac with Apple silicon, an Intel version of Bash gives
+  `x86_64`.
+
 On macOS and BSD:
 
 - `os.<name>` uses the kernel name from `uname -s`. Use `os.darwin` for macOS and
   `os.freebsd` for FreeBSD.
 - `os-like.<name>` reads only `/etc/os-release`. It is always false if the system
   does not have that file. macOS does not have it.
-- `laptop` reads the batteries in `/sys`, which only Linux has. `laptop` is
-  always false on macOS and BSD, also on a portable computer. `desktop` is always
+- On macOS, `laptop` asks `pmset` for the internal battery. A UPS on a desktop Mac
+  does not count.
+- On BSD, `laptop` is always false, also on a portable computer. `desktop` is always
   true there.
 - `docker` is false, because `/.dockerenv` does not exist.
 - `container` is false, unless the environment variable `container` has a value.
@@ -89,8 +105,8 @@ condition has the same name as a built-in condition, stow.sh uses yours.
 
 ```bash
 # ~/.config/stow.sh/conditions/custom.sh
-stow_sh::condition::work() { [[ "$(hostname)" == *corp* ]]; }
-stow_sh::condition::host() { [[ "$(hostname)" == "$1" ]]; }
+stow_sh::condition::work() { [[ "$(uname -n)" == *corp* ]]; }
+stow_sh::condition::group() { [[ " $(id -Gn) " == *" $1 "* ]]; }
 ```
 
-Use them as `file##work` or `.config/special##host.myserver/`.
+Use them as `file##work` or `.config/special##group.docker/`.
