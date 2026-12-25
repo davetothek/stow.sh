@@ -11,5 +11,5 @@
 # Usage: file##wm.sway, file##wm.i3
 
 stow_sh::condition::wm() {
-    stow_sh::condition::exe "$1"
+    stow_sh::condition::exe "$@"
 }

@@ -432,6 +432,25 @@ fake_os() {
     [ "$status" -eq 0 ]
 }
 
+# --- stow_sh::condition::exe / wm with a dot in the name ---
+
+@test "condition::exe and condition::wm use the full name of a program with dots" {
+    mkdir "$BATS_TEST_TMPDIR/bin"
+    printf '#!/bin/sh\n' > "$BATS_TEST_TMPDIR/bin/tool9.11"
+    printf '#!/bin/sh\n' > "$BATS_TEST_TMPDIR/bin/plain9"
+    chmod +x "$BATS_TEST_TMPDIR/bin/"*
+    PATH="$BATS_TEST_TMPDIR/bin:$PATH"
+
+    stow_sh::check_conditions "file##exe.tool9.11"
+    stow_sh::check_conditions "file##wm.tool9.11"
+    stow_sh::check_conditions "file##exe.plain9"
+    # A program with the first part of the name is another program.
+    ! stow_sh::check_conditions "file##exe.plain9.11" || false
+    ! stow_sh::check_conditions "file##wm.plain9.11" || false
+    ! stow_sh::check_conditions "file##exe.tool9" || false
+    ! stow_sh::check_conditions "file##exe" || false
+}
+
 # --- stow_sh::condition::host / user / arch ---
 
 # Evaluate an annotation as a stow does, with the state of the test shell.

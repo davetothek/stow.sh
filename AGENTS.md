@@ -97,7 +97,7 @@ stow.sh/
 │   └── pre-commit           # Git hook — runs `make lint` and `make test` before each commit
 ├── test/
 │   ├── args.bats            # Tests for args.sh, incl. .stowrc and the option sync (121 tests)
-│   ├── conditions.bats      # Tests for conditions, annotations, sanitization, plugins (68 tests)
+│   ├── conditions.bats      # Tests for conditions, annotations, sanitization, plugins (69 tests)
 │   ├── dotfiles.bats        # Tests for dotfiles.sh: dot- ↔ . translation (13 tests)
 │   ├── filter.bats          # Tests for filter.sh (46 tests)
 │   ├── fold.bats            # Tests for fold.sh: folding, barriers, exclusions (42 tests)
@@ -780,9 +780,9 @@ chore: bump version to 0.9.0
 - **Portable tests**: use the helpers of `test/helpers.bash` and no GNU-only
   option
 - **Test location**: `test/*.bats`, fixtures in `test/fixtures/`
-- **Coverage** (779 tests):
+- **Coverage** (780 tests):
   - `args.bats` — option and package parsing, action flags, auto-discovery, path setup, target overlap, mutual exclusion, `.stowrc`, sync of parser, usage text, `docs/usage.md` and `.stowrc` classes (121)
-  - `conditions.bats` — annotation parsing, path sanitization, condition evaluation, os and os-like names, laptop on Linux and macOS, plugins, host, user and arch, directory propagation (68)
+  - `conditions.bats` — annotation parsing, path sanitization, condition evaluation, os and os-like names, laptop on Linux and macOS, plugins, host, user and arch, directory propagation (69)
   - `dotfiles.bats` — `dot-` name translation in both directions (13)
   - `filter.bats` — git-aware (incl. names git quotes), regex, glob filtering, stowignore matching (46)
   - `fold.bats` — directory folding with annotation taint, XDG barriers, filesystem completeness, exclusion awareness, output order (42)
