@@ -432,6 +432,79 @@ fake_os() {
     [ "$status" -eq 0 ]
 }
 
+# --- stow_sh::condition::host / user / arch ---
+
+# Evaluate an annotation as a stow does, with the state of the test shell.
+_met() { stow_sh::check_conditions "file##$1"; }
+
+@test "condition::host matches the full and the short name in any case" {
+    uname() { [ "$1" = -n ] && echo "Thor.Example.com"; }
+    scutil() { return 1; }
+    _met host.thor
+    _met host.THOR
+    _met host.thor.example.com
+    ! _met host.thor.example || false
+    ! _met host.example.com || false
+    ! _met host.tho || false
+    ! _met host || false
+    _met '!host.loki'
+}
+
+@test "condition::host matches the local name of a Mac, and asks once" {
+    uname() { echo call >> "$BATS_TEST_TMPDIR/calls" && echo "dhcp-12.example.net"; }
+    scutil() { [ "$*" = "--get LocalHostName" ] && echo "Davids-MacBook"; }
+    _met host.davids-macbook
+    _met host.dhcp-12
+    ! _met host.other || false
+    [ "$(grep -c call "$BATS_TEST_TMPDIR/calls")" -eq 1 ]
+}
+
+@test "condition::host is false when the name is not known" {
+    uname() { return 1; }
+    scutil() { return 1; }
+    ! _met host.thor || false
+    ! _met host || false
+}
+
+@test "condition::user matches the login name exactly" {
+    id() { [ "$1" = -un ] && echo "first.last"; }
+    _met user.first.last
+    ! _met user.first || false
+    ! _met user.First.Last || false
+    ! _met user || false
+    _met '!user.root'
+}
+
+@test "condition::user is false when the name is not known" {
+    id() { return 1; }
+    ! _met user.alice || false
+}
+
+@test "condition::arch matches both names of an architecture" {
+    local machine
+    for machine in arm64 aarch64; do
+        uname() { [ "$1" = -m ] && echo "$machine"; }
+        _stow_sh_arch=""
+        _met arch.arm64
+        _met arch.aarch64
+        _met arch.ARM64
+        ! _met arch.x86_64 || false
+    done
+    for machine in amd64 x86_64; do
+        _stow_sh_arch=""
+        _met arch.x86_64
+        _met arch.amd64
+        ! _met arch.arm64 || false
+        ! _met arch || false
+    done
+}
+
+@test "condition::host, user and arch match the system that runs the test" {
+    _met "host.$(uname -n)"
+    _met "user.$(id -un)"
+    _met "arch.$(uname -m)"
+}
+
 # --- stow_sh::condition::desktop / laptop ---
 
 # Give the laptop condition a system without /sys, and a pmset that prints the
