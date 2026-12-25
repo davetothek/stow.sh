@@ -434,6 +434,56 @@ fake_os() {
 
 # --- stow_sh::condition::desktop / laptop ---
 
+# Give the laptop condition a system without /sys, and a pmset that prints the
+# arguments and counts its calls.
+_fake_mac() {
+    _stow_sh_power_supply_dir="$BATS_TEST_TMPDIR/none"
+    _stow_sh_has_battery=""
+    _pmset_output="$1"
+    pmset() {
+        [ "$*" = "-g batt" ] || return 64
+        echo call >> "$BATS_TEST_TMPDIR/calls"
+        printf '%s\n' "$_pmset_output"
+    }
+}
+
+@test "condition::laptop finds a battery of Linux" {
+    _stow_sh_power_supply_dir="$BATS_TEST_TMPDIR/power"
+    mkdir -p "$_stow_sh_power_supply_dir/AC" "$_stow_sh_power_supply_dir/hidpp_battery_0"
+    _stow_sh_has_battery=""
+    ! stow_sh::condition::laptop || false
+
+    mkdir "$_stow_sh_power_supply_dir/BAT1"
+    _stow_sh_has_battery=""
+    stow_sh::condition::laptop
+}
+
+@test "condition::laptop finds the battery of a portable Mac, and asks once" {
+    _fake_mac "Now drawing from 'AC Power'
+ -InternalBattery-0 (id=22806627)	100%; charged; 0:00 remaining present: true"
+    stow_sh::condition::laptop
+    stow_sh::condition::laptop
+    ! stow_sh::condition::desktop || false
+    [ "$(grep -c call "$BATS_TEST_TMPDIR/calls")" -eq 1 ]
+}
+
+@test "condition::laptop is false on a desktop Mac, also with a UPS" {
+    _fake_mac "Now drawing from 'AC Power'"
+    ! stow_sh::condition::laptop || false
+    stow_sh::condition::desktop
+
+    _fake_mac "Now drawing from 'AC Power'
+ -Back-UPS ES 700G FW:871.O4 .I USB FW:O4 (id=3997696)	100%; charging present: true"
+    ! stow_sh::condition::laptop || false
+}
+
+@test "condition::laptop is false when the system has neither source" {
+    _stow_sh_power_supply_dir="$BATS_TEST_TMPDIR/none"
+    _stow_sh_has_battery=""
+    pmset() { return 1; }
+    ! stow_sh::condition::laptop || false
+}
+
 @test "condition::desktop is the inverse of condition::laptop" {
     stow_sh::condition::laptop() { return 0; }
     run stow_sh::condition::desktop

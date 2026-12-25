@@ -94,7 +94,7 @@ stow.sh/
 │   └── pre-commit           # Git hook — runs `make lint` and `make test` before each commit
 ├── test/
 │   ├── args.bats            # Tests for args.sh, incl. .stowrc and the option sync (121 tests)
-│   ├── conditions.bats      # Tests for conditions, annotations, sanitization, plugins (57 tests)
+│   ├── conditions.bats      # Tests for conditions, annotations, sanitization, plugins (61 tests)
 │   ├── dotfiles.bats        # Tests for dotfiles.sh: dot- ↔ . translation (13 tests)
 │   ├── filter.bats          # Tests for filter.sh (46 tests)
 │   ├── fold.bats            # Tests for fold.sh: folding, barriers, exclusions (42 tests)
@@ -718,8 +718,8 @@ a command substitution forks.
    run. A search for such symlinks is no solution: a symlink that is package
    content looks the same, and its directory can be one that the user links to.
    A link path that is the fold point itself gives a symlink conflict.
-2. **The `laptop` condition reads only `/sys/class/power_supply/BAT*`**, which is
-   Linux. On macOS and BSD `##laptop` is always false and `##desktop` always true.
+2. **The `laptop` condition knows Linux and macOS** (`/sys/class/power_supply/BAT*`,
+   `pmset`). On BSD `##laptop` is always false and `##desktop` always true.
 
 ## Development Guidelines
 
@@ -777,9 +777,9 @@ chore: bump version to 0.9.0
 - **Portable tests**: use the helpers of `test/helpers.bash` and no GNU-only
   option
 - **Test location**: `test/*.bats`, fixtures in `test/fixtures/`
-- **Coverage** (767 tests):
+- **Coverage** (771 tests):
   - `args.bats` — option and package parsing, action flags, auto-discovery, path setup, target overlap, mutual exclusion, `.stowrc`, sync of parser, usage text, `docs/usage.md` and `.stowrc` classes (121)
-  - `conditions.bats` — annotation parsing, path sanitization, condition evaluation, os and os-like names, plugins, directory propagation (57)
+  - `conditions.bats` — annotation parsing, path sanitization, condition evaluation, os and os-like names, laptop on Linux and macOS, plugins, directory propagation (61)
   - `dotfiles.bats` — `dot-` name translation in both directions (13)
   - `filter.bats` — git-aware (incl. names git quotes), regex, glob filtering, stowignore matching (46)
   - `fold.bats` — directory folding with annotation taint, XDG barriers, filesystem completeness, exclusion awareness, output order (42)

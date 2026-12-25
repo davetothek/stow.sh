@@ -65,8 +65,9 @@ On macOS and BSD:
   `os.freebsd` for FreeBSD.
 - `os-like.<name>` reads only `/etc/os-release`. It is always false if the system
   does not have that file. macOS does not have it.
-- `laptop` reads the batteries in `/sys`, which only Linux has. `laptop` is
-  always false on macOS and BSD, also on a portable computer. `desktop` is always
+- On macOS, `laptop` asks `pmset` for the internal battery. A UPS on a desktop Mac
+  does not count.
+- On BSD, `laptop` is always false, also on a portable computer. `desktop` is always
   true there.
 - `docker` is false, because `/.dockerenv` does not exist.
 - `container` is false, unless the environment variable `container` has a value.
