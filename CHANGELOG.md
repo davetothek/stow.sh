@@ -1,3 +1,14 @@
+## v0.24.0 (2026-12-25)
+
+### Feat
+
+- **conditions**: add host, user and arch
+
+### Fix
+
+- **conditions**: use the full name of a program with a dot
+- **conditions**: find the battery of a portable Mac
+
 ## v0.23.0 (2026-12-24)
 
 ### Feat
